@@ -16,6 +16,14 @@ function restaurantView(restaurant: Restaurant) {
 export class MenuService {
   constructor(private readonly prisma: PrismaClient, private readonly eta: EtaService) {}
 
+  async findDish(userId: string, dishId: string, filters: MenuFilters) {
+    const [profile, dish] = await Promise.all([getCommerceProfile(this.prisma, userId), this.prisma.dish.findUnique({ where: { id: dishId }, include: { restaurant: true } })]);
+    if (!dish) throw AppError.notFound('Dish not found.', 'DISH_NOT_FOUND');
+    normalizeAllergens([...(profile.allergens ?? []), ...(filters.allergens ?? [])]);
+    const items = this.filterDishes([dish], profile, dish.restaurant, filters);
+    return { restaurant: restaurantView(dish.restaurant), defaultBudget: profile.defaultBudget?.toFixed(2) ?? null, items, page: 1, limit: 1, hasMore: false };
+  }
+
   async list(userId: string, restaurantId: string, filters: MenuFilters) {
     const [profile, restaurant] = await Promise.all([getCommerceProfile(this.prisma, userId), this.prisma.restaurant.findUnique({ where: { id: restaurantId } })]);
     if (!restaurant) throw AppError.notFound('Restaurant not found.', 'RESTAURANT_NOT_FOUND');

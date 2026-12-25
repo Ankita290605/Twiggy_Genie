@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { AppError } from '../../shared/errors/app-error.js';
 import { getCityCenterCoordinates, toMoneyString } from '../../shared/utils/domain.js';
 import { toSafeProfile, type SafeUserProfile } from './profile.mapper.js';
-import type { UpdateProfileInput } from './profile.schemas.js';
+import type { UpdatePreferencesInput, UpdateProfileInput } from './profile.schemas.js';
 
 export class ProfileService {
   constructor(private readonly prisma: PrismaClient) {}
@@ -90,6 +90,10 @@ export class ProfileService {
         input.defaultBudget === null ? null : new Prisma.Decimal(toMoneyString(input.defaultBudget));
     }
 
+    if (input.preferredSpiceLevel !== undefined) data.preferredSpiceLevel = input.preferredSpiceLevel;
+    if (input.preferredCuisines !== undefined) data.preferredCuisines = input.preferredCuisines;
+    if (input.dislikedIngredients !== undefined) data.dislikedIngredients = input.dislikedIngredients;
+
     try {
       const updated = await this.prisma.userProfile.update({
         where: { userId },
@@ -102,5 +106,15 @@ export class ProfileService {
       }
       throw err;
     }
+  }
+
+  async getPreferences(userId: string) {
+    const profile = await this.getProfileByUserId(userId);
+    return { diet: profile.diet, allergens: profile.allergens, defaultBudget: profile.defaultBudget, preferredSpiceLevel: profile.preferredSpiceLevel, preferredCuisines: profile.preferredCuisines, dislikedIngredients: profile.dislikedIngredients };
+  }
+
+  async updatePreferences(userId: string, input: UpdatePreferencesInput) {
+    await this.updateProfile(userId, input);
+    return this.getPreferences(userId);
   }
 }

@@ -20,6 +20,8 @@ function cloneProfile(profile: UserProfile): UserProfile {
   return {
     ...profile,
     allergens: [...profile.allergens],
+    preferredCuisines: [...profile.preferredCuisines],
+    dislikedIngredients: [...profile.dislikedIngredients],
   };
 }
 
@@ -128,6 +130,11 @@ export class InMemoryPrisma {
               diet: p.diet ?? 'veg',
               allergens: [...(p.allergens ?? [])],
               defaultBudget: toNullableDecimal(p.defaultBudget),
+              preferredSpiceLevel: null,
+              preferredCuisines: [],
+              dislikedIngredients: [],
+              genieLeaseToken: null,
+              genieLeaseUntil: null,
               createdAt: now,
               updatedAt: now,
             };

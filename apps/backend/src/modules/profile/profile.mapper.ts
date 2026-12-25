@@ -11,6 +11,9 @@ export interface SafeUserProfile {
   diet: UserDiet;
   allergens: string[];
   defaultBudget: number | null;
+  preferredSpiceLevel: number | null;
+  preferredCuisines: string[];
+  dislikedIngredients: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -33,6 +36,9 @@ export function toSafeProfile(profile: UserProfile): SafeUserProfile {
     diet: profile.diet,
     allergens: [...profile.allergens],
     defaultBudget: decimalToNumber(profile.defaultBudget),
+    preferredSpiceLevel: profile.preferredSpiceLevel ?? null,
+    preferredCuisines: [...(profile.preferredCuisines ?? [])],
+    dislikedIngredients: [...(profile.dislikedIngredients ?? [])],
     createdAt: profile.createdAt.toISOString(),
     updatedAt: profile.updatedAt.toISOString(),
   };

@@ -1,0 +1,43 @@
+import { z } from 'zod';
+import { allergensSchema, moneySchema, userDietSchema } from '../../shared/validators/domain.validators.js';
+
+export const conversationIdSchema = z.string().uuid();
+export const createConversationSchema = z.object({ title: z.string().trim().min(1).max(120).optional() }).strict();
+export const listConversationsSchema = z.object({ page: z.coerce.number().int().min(1).max(100).default(1), limit: z.coerce.number().int().min(1).max(20).default(20) }).strict();
+export const chatSchema = z.object({ message: z.string().trim().min(1).max(2000) }).strict();
+
+export const activeConstraintsSchema = z.object({
+  diet: userDietSchema.nullable(),
+  allergens: allergensSchema,
+  maxBudget: moneySchema.nullable(),
+  maxEtaMinutes: z.number().int().min(1).max(600).nullable(),
+  cuisine: z.string().min(1).max(100).nullable(),
+  spiceLevel: z.number().int().min(0).max(5).nullable(),
+}).strict();
+
+const encryptedChallengeSchema = z.object({ iv: z.string(), tag: z.string(), data: z.string() }).strict();
+export const pendingCheckoutSchema = z.object({
+  state: z.enum(['AWAITING_CONFIRMATION', 'AWAITING_EXTRA_CONFIRMATION', 'PLACING']),
+  confirmationId: z.string().uuid(),
+  expiresAt: z.string().datetime(),
+  cartVersion: z.number().int().min(0),
+  totalAmount: z.string().regex(/^\d+\.\d{2}$/),
+  encryptedChallenge: encryptedChallengeSchema.nullable(),
+}).strict();
+
+export const conversationContextSchema = z.object({
+  constraints: activeConstraintsSchema,
+  pending: pendingCheckoutSchema.nullable(),
+  lastRestaurantId: z.string().regex(/^R\d{3,}$/).nullable(),
+  lastDishId: z.string().regex(/^D\d{4,}$/).nullable(),
+  lastOrderId: z.string().uuid().nullable(),
+}).strict();
+
+export type ActiveConstraints = z.infer<typeof activeConstraintsSchema>;
+export type PendingCheckout = z.infer<typeof pendingCheckoutSchema>;
+export type ConversationContext = z.infer<typeof conversationContextSchema>;
+export type ChatInput = z.infer<typeof chatSchema>;
+
+export function initialConversationContext(): ConversationContext {
+  return { constraints: { diet: null, allergens: [], maxBudget: null, maxEtaMinutes: null, cuisine: null, spiceLevel: null }, pending: null, lastRestaurantId: null, lastDishId: null, lastOrderId: null };
+}

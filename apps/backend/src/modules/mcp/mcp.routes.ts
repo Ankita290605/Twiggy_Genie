@@ -20,7 +20,7 @@ export function createMcpRouter(services: McpServices, authenticate: RequestHand
   router.use(rateLimiter, authenticate);
 
   router.post('/', async (req, res) => {
-    const server = createMcpServer(req.auth!.userId, services);
+    const server = createMcpServer(req.auth!.userId, services, req.requestId ?? 'unavailable');
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     let closed = false;
     const cleanup = async () => {

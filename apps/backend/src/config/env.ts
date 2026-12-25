@@ -91,6 +91,19 @@ const envSchema = z.object({
   EVAL_TOKEN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(120),
   MCP_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
   MCP_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(120),
+  GENIE_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60000),
+  GENIE_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
+  GOOGLE_GENERATIVE_AI_API_KEY: z.string().trim().min(1).optional().or(z.literal('')).transform((value) => value || undefined),
+  GENIE_MODEL: z.string().trim().regex(/^gemini-[a-z0-9.-]+$/).default('gemini-3.5-flash-lite'),
+  GENIE_MCP_URL: z.string().trim().url().optional(),
+  GENIE_MAX_STEPS: z.coerce.number().int().min(1).max(8).default(8),
+  GENIE_MAX_TOOL_CALLS: z.coerce.number().int().min(1).max(12).default(12),
+  GENIE_MAX_MESSAGES: z.coerce.number().int().min(1).max(20).default(20),
+  GENIE_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(128).max(2048).default(2048),
+  GENIE_MAX_DURATION_MS: z.coerce.number().int().min(1000).max(120000).default(120000),
+  GENIE_READ_RETRIES: z.coerce.number().int().min(0).max(1).default(1),
+  GENIE_INPUT_USD_PER_MILLION: z.coerce.number().finite().nonnegative().default(0.30),
+  GENIE_OUTPUT_USD_PER_MILLION: z.coerce.number().finite().nonnegative().default(2.50),
   DELIVERY_SPEED_KMH: z.coerce.number().finite().positive().max(200).default(20),
   ORDER_SIMULATOR_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
   ORDER_SIMULATOR_POLL_MS: z.coerce.number().int().min(100).max(60000).default(5000),
@@ -101,9 +114,10 @@ const envSchema = z.object({
   ORDER_DELIVERED_SECONDS: z.coerce.number().int().min(4).default(150),
 });
 
-export type AppEnv = Omit<z.infer<typeof envSchema>, 'TRUST_PROXY' | 'CORS_ORIGIN'> & {
+export type AppEnv = Omit<z.infer<typeof envSchema>, 'TRUST_PROXY' | 'CORS_ORIGIN' | 'GENIE_MCP_URL'> & {
   trustProxy: TrustProxyValue;
   corsOrigins: string[];
+  genieMcpUrl: string;
 };
 
 let cachedEnv: AppEnv | null = null;
@@ -149,6 +163,12 @@ export function parseEnv(raw: NodeJS.ProcessEnv): AppEnv {
     }
   }
 
+  const genieMcpUrl = result.data.GENIE_MCP_URL ?? `http://127.0.0.1:${result.data.PORT}/mcp`;
+  const parsedMcp = new URL(genieMcpUrl);
+  if (parsedMcp.pathname !== '/mcp' || parsedMcp.search || parsedMcp.hash || parsedMcp.username || parsedMcp.password || (parsedMcp.protocol !== 'https:' && !(parsedMcp.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsedMcp.hostname)))) {
+    throw new Error('GENIE_MCP_URL must be a credential-free HTTPS /mcp URL, or an HTTP localhost /mcp URL.');
+  }
+
   if (result.data.NODE_ENV === 'production') {
     if (corsOrigins.length === 0) {
       throw new Error(
@@ -162,12 +182,13 @@ export function parseEnv(raw: NodeJS.ProcessEnv): AppEnv {
     }
   }
 
-  const { TRUST_PROXY: _trustProxyRaw, CORS_ORIGIN: _corsRaw, ...rest } = result.data;
+  const { TRUST_PROXY: _trustProxyRaw, CORS_ORIGIN: _corsRaw, GENIE_MCP_URL: _mcpUrl, ...rest } = result.data;
 
   return {
     ...rest,
     trustProxy,
     corsOrigins,
+    genieMcpUrl,
   };
 }
 

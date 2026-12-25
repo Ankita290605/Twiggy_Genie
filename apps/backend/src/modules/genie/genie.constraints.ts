@@ -1,0 +1,69 @@
+import { ALLERGEN_ALIASES } from '../../shared/constants/domain.js';
+import { normalizeAllergens } from '../../shared/utils/domain.js';
+import type { ActiveConstraints } from './genie.schemas.js';
+
+const cuisines = ['South Indian', 'Chinese', 'Biryani', 'Street Food', 'Healthy', 'Desserts', 'North Indian', 'Seafood'];
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export function parseApproval(text: string): 'approve' | 'deny' | 'unclear' {
+  const normalized = text.trim().toLowerCase().replace(/[.!]+$/, '').trim();
+  if (/^(no|no thanks|cancel|do not order|don't order|stop)$/.test(normalized)) return 'deny';
+  if (/\b(if|maybe|perhaps|unless|but|not|don't|later)\b/.test(normalized)) return 'unclear';
+  if (/^(yes|yes please|go ahead|place (the|my) order|order it|confirm( (the|my) order)?|i approve( the order)?|yes,? (?:please )?(?:place (?:the|my) order|confirm (?:the|my) order|i approve (?:the|my) order))$/.test(normalized)) return 'approve';
+  return 'unclear';
+}
+
+export function updateConstraints(previous: ActiveConstraints, message: string): { constraints: ActiveConstraints; changed: boolean; clarification: string | null } {
+  const text = message.toLowerCase();
+  const next: ActiveConstraints = { ...previous, allergens: [...previous.allergens] };
+  if (/\bjain\b/.test(text)) next.diet = 'jain';
+  else if (/\beggetarian\b|\bovo.?vegetarian\b/.test(text)) next.diet = 'eggetarian';
+  else if (/\bnon.?veg(?:etarian)?\b/.test(text)) next.diet = 'nonveg';
+  else if (/\bveg(?:etarian)?\b/.test(text)) next.diet = 'veg';
+
+  const budget = text.match(/(?:\b(?:budget|under|below|max(?:imum)?|less than)\b\s*(?:of\s*)?(?:inr\s*|rs\.?\s*|₹\s*)?)(\d+(?:\.\d{1,2})?)(?!\s*(?:minutes?|mins?))/i)
+    ?? text.match(/(?:₹|\binr\s*|\brs\.?\s*)(\d+(?:\.\d{1,2})?)/i);
+  if (budget?.[1]) {
+    const amount = Number(budget[1]);
+    if (!Number.isFinite(amount) || amount < 0 || amount > 1000000) return { constraints: previous, changed: false, clarification: 'What maximum budget in INR should I use?' };
+    next.maxBudget = amount;
+  } else if (/\b(?:budget|under|below|maximum price)\b/.test(text) && /\b(?:cheap|affordable|reasonable)\b/.test(text)) {
+    return { constraints: previous, changed: false, clarification: 'What maximum budget in INR should I use?' };
+  }
+
+  const eta = text.match(/(?:within|under|max(?:imum)?|by)\s*(\d{1,3})\s*(?:minutes?|mins?)\b/i);
+  if (eta?.[1]) next.maxEtaMinutes = Number(eta[1]);
+  if (next.maxEtaMinutes !== null && (next.maxEtaMinutes < 1 || next.maxEtaMinutes > 600)) return { constraints: previous, changed: false, clarification: 'What maximum delivery time in minutes should I use?' };
+
+  const spice = text.match(/\bspice\s*level\s*([0-5])\b/i);
+  if (spice?.[1]) next.spiceLevel = Number(spice[1]);
+  else if (/\b(?:mild|spicy|very spicy)\b/.test(text) && /\b(?:want|prefer|make it|today)\b/.test(text)) return { constraints: previous, changed: false, clarification: 'What spice level from 0 to 5 would you like?' };
+
+  for (const cuisine of cuisines) {
+    if (new RegExp(`\\b${escapeRegExp(cuisine)}\\b`, 'i').test(message)) { next.cuisine = cuisine; break; }
+  }
+  const excluded: string[] = [];
+  for (const alias of Object.keys(ALLERGEN_ALIASES)) {
+    const spaced = alias.replace(/_/g, '[ _-]?');
+    if (new RegExp(`\\b(?:no|without|avoid|allergic to|exclude)\\s+${spaced}\\b`, 'i').test(message)) excluded.push(alias);
+  }
+  if (excluded.length) next.allergens = normalizeAllergens([...next.allergens, ...excluded]);
+  const changed = JSON.stringify(next) !== JSON.stringify(previous);
+  return { constraints: next, changed, clarification: null };
+}
+
+export function parsePersistentPreference(message: string): { input: Record<string, unknown> | null; clarification: string | null } {
+  const text = message.trim().toLowerCase();
+  if (/^forget my spice preference[.!]?$/.test(text)) return { input: { preferredSpiceLevel: null }, clarification: null };
+  const durable = /^(?:please\s+)?(?:remember|always)\b|\b(?:from now on|my usual)\b/.test(text);
+  if (!durable) return { input: null, clarification: null };
+  const spice = text.match(/\bspice\s*level\s*([0-5])\b/);
+  if (spice) return { input: { preferredSpiceLevel: Number(spice[1]) }, clarification: null };
+  const budget = text.match(/\b(?:usual )?budget\s*(?:is|of|under)?\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)\b/);
+  if (budget?.[1]) return { input: { defaultBudget: Number(budget[1]) }, clarification: null };
+  for (const cuisine of cuisines) {
+    if (text.includes(cuisine.toLowerCase()) && /\b(?:like|prefer|favorite|favourite)\b/.test(text)) return { input: { preferredCuisines: [cuisine] }, clarification: null };
+  }
+  if (/\b(?:remember|my usual)\b/.test(text)) return { input: null, clarification: 'Which lasting preference should I save: a budget, a cuisine, or a spice level from 0 to 5?' };
+  return { input: null, clarification: null };
+}

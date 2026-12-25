@@ -21,10 +21,10 @@ export class OrderService {
   constructor(private readonly prisma: PrismaClient, private readonly cart: CartService, private readonly schedule: SimulationSchedule, private readonly now: () => Date = () => new Date()) {}
 
   private async quote(tx: Tx, userId: string, cart: Cart, limits: PreviewInput): Promise<{ snapshot: Snapshot; summary: Awaited<ReturnType<CartService['summary']>> }> {
-    const summary = await this.cart.summary(tx, userId, cart.id);
+    const profile = await getCommerceProfile(tx, userId);
+    const summary = await this.cart.summary(tx, userId, cart.id, profile);
     if (summary.items.length === 0 || !summary.restaurant) throw AppError.conflict('Cart is empty.', 'CART_EMPTY');
     if (summary.issues.length) throw new AppError(409, summary.issues[0] ?? 'CART_INVALID', 'Cart is no longer eligible for checkout.', { issues: summary.issues });
-    const profile = await getCommerceProfile(tx, userId);
     if (!profile.deliveryAddress) throw AppError.badRequest('Set a delivery address before checkout.', undefined, 'DELIVERY_ADDRESS_REQUIRED');
     if (!summary.eta) throw AppError.conflict('Delivery estimate unavailable.', 'ETA_UNAVAILABLE');
     const total = new Prisma.Decimal(summary.totalAmount);
@@ -94,6 +94,12 @@ export class OrderService {
 
   async get(userId: string, orderId: string) {
     const order = await this.prisma.order.findFirst({ where: { id: orderId, userId }, include: { items: true, history: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } } });
+    if (!order) throw AppError.notFound('Order not found.', 'ORDER_NOT_FOUND');
+    return this.mapOrder(order);
+  }
+
+  async getByConfirmation(userId: string, confirmationId: string) {
+    const order = await this.prisma.order.findFirst({ where: { confirmationId, userId }, include: { items: true, history: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } } });
     if (!order) throw AppError.notFound('Order not found.', 'ORDER_NOT_FOUND');
     return this.mapOrder(order);
   }

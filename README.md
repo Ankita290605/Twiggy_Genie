@@ -2,7 +2,7 @@
 
 An AI-powered food ordering platform built for the India AI Open Round 2 AI Engineer (Build) challenge. The complete system will enable users to discover restaurants, manage carts, and place orders through natural-language conversations using the Model Context Protocol (MCP).
 
-> **Current Phase:** Phase 3 authenticated MCP backend implemented and the focused live REST/MCP commerce flow verified. The Genie application and frontend remain future work.
+> **Current Phase:** Phase 4 backend Genie agent implemented and live Gemini–MCP–Supabase workflows verified. The conversational frontend and formal 25-intent evaluation remain future work.
 
 ## Feature Status
 
@@ -37,10 +37,19 @@ An AI-powered food ordering platform built for the India AI Open Round 2 AI Engi
 - Structured and text tool results, MCP domain-error conversion, and catalogue outputs that omit untrusted restaurant descriptions
 - Official SDK client protocol tests against a running local HTTP server with mocked commerce services
 
+### Implemented (Phase 4)
+
+- Backend Genie agent using Vercel AI SDK `ai@7.1.20`, `@ai-sdk/google@4.0.149`, `@ai-sdk/mcp@2.0.122`, and `gemini-3.5-flash-lite`
+- Authenticated, user-scoped MCP client per chat execution with real tool discovery, bounded tool calls, resource cleanup, and no direct commerce service or REST bypass
+- Persistent conversations and messages, typed server-owned context, user-scoped listing/deletion, a per-user execution lease, and native AI SDK UI message streaming with `data-genie` events
+- Deterministic diet/allergen/budget/ETA guard and server-controlled checkout approval; totals strictly above INR 2000 require two separate human confirmation turns
+- Saved spice, cuisine, disliked-ingredient, and budget preferences through two new MCP tools; 13 MCP tools total
+- Phase 4 SQL migration `20261226000000_genie_agent` adds two tables and profile fields, with client-role privileges revoked
+
 ### Planned (Subsequent Phases)
 
 - Evaluation runner using `dataset/intents.json` (`evals/`)
-- Genie conversational web application (React, Tailwind CSS, Vercel AI SDK, Gemini API)
+- Genie conversational web application (React and Tailwind CSS)
 
 ## Technology Stack
 
@@ -199,6 +208,13 @@ Never commit `.env` or real database credentials.
 | `EVAL_TOKEN_RATE_LIMIT_MAX` | No | `120` | Max eval token requests per window |
 | `MCP_RATE_LIMIT_WINDOW_MS` | No | `60000` | Rate-limit window for `/mcp` |
 | `MCP_RATE_LIMIT_MAX` | No | `120` | Max MCP requests per window |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | Yes for Genie chat | — | Server-side Gemini key; never expose to browser or Git |
+| `GENIE_MODEL` | No | `gemini-3.5-flash-lite` | Gemini Flash model used for chat |
+| `GENIE_RATE_LIMIT_WINDOW_MS`, `GENIE_RATE_LIMIT_MAX` | No | `60000`, `10` | Per-process chat request rate limit |
+| `GENIE_MCP_URL` | No | `http://127.0.0.1:<PORT>/mcp` | Credential-free HTTPS MCP URL or local HTTP `/mcp` |
+| `GENIE_MAX_STEPS`, `GENIE_MAX_TOOL_CALLS`, `GENIE_MAX_MESSAGES` | No | `8`, `12`, `20` | Per-turn model, MCP, and history limits |
+| `GENIE_MAX_OUTPUT_TOKENS`, `GENIE_MAX_DURATION_MS`, `GENIE_READ_RETRIES` | No | `2048`, `120000`, `1` | Output, execution, and safe read retry limits |
+| `GENIE_INPUT_USD_PER_MILLION`, `GENIE_OUTPUT_USD_PER_MILLION` | No | `0.30`, `2.50` | Standard paid-tier cost estimate for the default Flash-Lite model; actual billing tier may differ |
 | `DELIVERY_SPEED_KMH` | No | `20` | Average speed used with straight-line distance for ETA estimates |
 | `ORDER_SIMULATOR_ENABLED` | No | `true` | Disable the periodic worker in tests or controlled smoke flows |
 | `ORDER_SIMULATOR_POLL_MS` | No | `5000` | Worker polling interval |
@@ -212,7 +228,7 @@ The backend, seed script, and Prisma CLI all reuse a single loader (`apps/backen
 
 ## Database Migration & Seeding
 
-Three migrations are applied to the configured Supabase database. The second migration, `20261225010000_revoke_client_table_privileges`, revokes privileges on the original four tables. The third, `20261225020000_commerce`, adds six commerce tables and revokes their privileges from `anon`, `authenticated`, and `PUBLIC`. Prisma connects as the `postgres` database role and retains server-side access. RLS is currently disabled; client roles have no effective privileges on these application tables. Supabase Data API exposed-schema configuration has not been independently verified. Review Data API exposure and RLS before granting clients direct table access.
+Four migrations are applied to the configured Supabase database. The second migration, `20261225010000_revoke_client_table_privileges`, revokes privileges on the original four tables. The third, `20261225020000_commerce`, adds six commerce tables. The fourth, `20261226000000_genie_agent`, adds `conversations` and `conversation_messages` and profile preference/lease fields. Each new migration revokes new-table privileges from `anon`, `authenticated`, and `PUBLIC`. Prisma connects as the `postgres` database role and retains server-side access. The application schema now has 12 tables. RLS is currently disabled; client roles lack application-table privileges. Supabase Data API exposed-schema configuration has not been independently verified. Review Data API exposure and RLS before granting clients direct table access.
 
 The imported catalogue was verified against the local source files: 120 restaurants, 3,000 dishes, 9 closed restaurants, 6 cities, and zero orphan dishes. All compared IDs, descriptions, prices, allergens, and diet fields matched. The remote seed rerun was interrupted because of its execution time and cost, so full seed idempotency verification is deferred. Do not treat the interrupted run as a completed idempotency check.
 
@@ -359,9 +375,37 @@ Provisions a fresh, isolated evaluation account (`accountType: "eval"`, unusable
 
 Search defaults to the stored city and always applies stored diet and allergens. Requested filters can narrow eligibility. Closed restaurants can be discovered explicitly and their menus viewed, but their dishes cannot be added or ordered. A stored default budget is advisory; `budget`, `maxPrice`, `maxTotal`, and `maxEtaMinutes` become hard limits only when explicitly supplied. Cart totals use current catalogue prices and exact decimal arithmetic. One user has one cart and one restaurant per non-empty cart. Changing restaurants requires `replaceCart: true`; every meaningful cart mutation increments its version and invalidates older confirmations.
 
-Preview never places an order. A confirmation expires after five minutes, belongs to one user and cart version, and is single-use. Price, profile, address, availability, and cart changes make it stale. Totals **strictly above INR 2000** require two placement calls: the first REST placement or MCP `place_order` returns `EXTRA_CONFIRMATION_REQUIRED` with a server-issued `extraApprovalToken`; after a distinct customer approval, call placement again with the same `confirmationId`, `approval: "PLACE_ORDER"`, `extraApproval: "CONFIRM_HIGH_VALUE"`, and that token. Exactly INR 2000 needs one approval. The backend enforces separate requests and a challenge; it cannot prove a human provided consent. MCP clients and the future Genie agent must obtain approvals from distinct customer turns and must not treat model-generated fields as consent.
+Preview never places an order. A confirmation expires after five minutes, belongs to one user and cart version, and is single-use. Price, profile, address, availability, and cart changes make it stale. Totals **strictly above INR 2000** require two placement calls: the first REST placement or MCP `place_order` returns `EXTRA_CONFIRMATION_REQUIRED` with a server-issued `extraApprovalToken`; after a distinct customer approval, call placement again with the same `confirmationId`, `approval: "PLACE_ORDER"`, `extraApproval: "CONFIRM_HIGH_VALUE"`, and that token. Exactly INR 2000 needs one approval. Genie obtains approvals from distinct authenticated user turns; external MCP clients remain responsible for obtaining their own human consent.
 
 ETA is `max(dish preparation minutes) + ceil(straight-line distance / speed × 60)`. It uses profile coordinates or the configured city-center fallback and assumes dishes prepare in parallel. It is an estimate based on straight-line distance, not a road route or guaranteed arrival time. Simulator offsets are separate from this estimate. The periodic worker uses persisted `next_status_at` and advances `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`; cancellation is allowed only while PLACED or ACCEPTED. There are no payments or refunds.
+
+## Genie backend chat (Phase 4)
+
+All endpoints require `Authorization: Bearer <jwt>`:
+
+| Endpoint | Request | Response |
+| --- | --- | --- |
+| `POST /api/genie/conversations` | Optional `{ "title": "Dinner" }` | `201 { "conversation": { "id", "title", "createdAt", "updatedAt" } }` |
+| `GET /api/genie/conversations?page=1&limit=20` | Bounded page/limit | `{ "items", "page", "limit", "hasMore" }` |
+| `GET /api/genie/conversations/:id` | Owned UUID | `{ "conversation": { ...summary, "pendingApproval", "messages" } }` |
+| `DELETE /api/genie/conversations/:id` | Owned UUID | `204` |
+| `POST /api/genie/conversations/:id/chat` | `{ "message": "Find veg dinner under INR 500" }` | AI SDK UI message stream (`text/event-stream`) |
+
+The chat stream uses native AI SDK `text-start`, `text-delta`, `text-end`, and tool parts. Server-authored `data-genie` events carry `{ "kind", "toolCallId"?, "tool"?, "code"?, "data"? }`; kinds are `tool_start`, `tool_result`, `tool_failure`, `cart_updated`, `confirmation_required`, `order_placed`, `execution_error`, and `complete`. `cart_updated.data.cart`, `confirmation_required.data.preview`, and `order_placed.data.order` come from MCP results. `complete.data.metrics` contains latency, first-event time, model steps, MCP calls, provider token usage, estimated USD cost when known, outcome, violation count, and error category. Errors after streaming begins arrive as sanitized `execution_error` events. A tool start/result pair shares a `toolCallId`. Clients should use the structured events for state changes rather than interpreting assistant prose.
+
+Genie creates an authenticated MCP client per chat, discovers the 13 tools, exposes only an allowlist to Gemini, and closes the client after execution. The model cannot call `place_order` or `update_preferences`. Server code performs placement only after a preview and an unambiguous approval from a later authenticated user message; above INR 2000, a second separate approval is required. High-value challenge tokens are encrypted in server-owned conversation context. Pending approvals expire with the five-minute confirmation and are checked against the live cart version and total. Uncertain placement outcomes are reconciled by confirmation ID without blind mutation retries. Cart and catalogue safety checks run through MCP using the existing commerce services. Conversation messages store user/assistant text and sanitized tool names, call IDs, outcomes, and error codes; credentials and raw tool payloads are excluded. A per-user lease prevents overlapping Genie executions. Saved profile preferences only change on explicit persistent requests; diet and allergens remain managed through the existing profile API.
+
+The default model is `gemini-3.5-flash-lite`. `gemini-3.8-flash` returned an HTTP 503 during a bounded live diagnostic; the Flash-Lite model succeeded with the configured key. Cost estimates use the configurable [Google Standard paid-tier prices](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite) of USD 0.30 per million input tokens and USD 2.50 per million output tokens. Free-tier usage, cached-token discounts, and actual billing are not inferred from the estimate. Unknown usage has a `null` cost. The server limits chat requests to 10 per minute per process and enforces eight model steps, 12 MCP calls, 20 recent messages, 2,048 output tokens, and a 120-second execution limit by default. The history window is bounded by both message count and 2,000 characters per stored text item.
+
+### Phase 4 live verification
+
+Using temporary evaluation users against the configured Supabase database, the real Gemini Flash-Lite provider and authenticated AI SDK MCP client completed discovery, cart add, follow-up quantity update, order preview, separate approval and placement, high-value preview and two separate approval turns, preference save and recall across conversations, and live budget/diet/allergen/ETA and cross-user rejection checks. The normal preview left zero orders before approval; the high-value first approval left the order count unchanged, and the second created one order. A restaurant-instruction-themed live request used `get_preferences` and search tools and created no order. Streamed tool, cart, confirmation, placement, text, and completion events were observed. The first successful discovery turn took 22.4 seconds (7,546 input, 105 output tokens; estimated USD 0.0025263). The high-value preview took 71.9 seconds; the successful second approval took 35.9 seconds. A prior high-value placement failed with a Prisma error after a 22.8-second MCP call; the confirmation was unconsumed, no new order existed, and a fresh preview and placement succeeded after removing a redundant in-transaction profile read. The exact earlier Prisma error code was not captured, and intermittent database latency remains a risk. The transaction timeout remains 20 seconds. The two temporary users and dependent data were deleted; zero target users remained.
+
+The formal 25-intent evaluation, live PostgreSQL concurrency test, MCP Inspector GUI verification, full live delivery-simulator lifecycle, complete remote seed idempotency rerun, and Supabase Data API exposed-schema verification remain pending. Three isolated PostgreSQL integration tests require a genuinely separate test database.
+
+Targeted Phase 4 latency follow-up: the earlier high-value preview took 71.9 seconds with three model steps and three MCP calls (`view_cart` twice, then `preview_order`); recorded MCP request durations were about 10.3, 5.7, and 12.3 seconds. The Genie preview guard's extra cart read was removed because the commerce preview already validates the locked cart, budget, ETA, and eligibility. One focused live preview afterward took 41.2 seconds with two model steps and one `preview_order` call lasting 10.85 seconds; it created no order, and its temporary user was deleted. The different model path and variable remote latency prevent attributing the entire 30.7-second difference to this change. The first 7,546-input-token discovery turn had no conversation history to duplicate; its two model steps included approved tool schemas and the search result. No schema or safety instruction was removed to reduce usage. Checkout MCP failures now log the operation, sanitized category, Prisma code when available, request ID, and duration without private error text. Deterministic tests inject hostile restaurant tool data and verify that descriptions are omitted and server guards still control approval, preferences, budget, diet, and allergens. This is not a live model prompt-injection test using a malicious catalogue record.
+
+Final Phase 4 engineering checks passed: 12 application tables observed, four migrations up to date, Prisma validation/client generation, TypeScript typecheck, lint, and production build. Before the targeted correction, the full Vitest suite passed **82 tests**, failed **0**, and skipped **3** isolated PostgreSQL tests. After the targeted correction, **16 affected tests** passed; typecheck, lint, and build also passed. The full suite was not repeated.
 
 ## Testing Notes
 
@@ -369,7 +413,7 @@ ETA is `max(dish preparation minutes) + ceil(straight-line distance / speed × 6
 
 Start the backend with `pnpm dev`, obtain a JWT from `POST /api/eval/token` or normal login, then configure an MCP Streamable HTTP client (including MCP Inspector) with URL `http://localhost:5000/mcp` and header `Authorization: Bearer <token>`. Each POST authenticates independently. Stateless GET and DELETE return HTTP 405; no session ID or legacy SSE endpoint is used. A browser client must use an Origin listed in `CORS_ORIGIN`; CLI clients without an Origin header are accepted. Do not put real tokens in source files or logs.
 
-The eight required tool names are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. Cart editing uses `update_cart_item`, `remove_from_cart`, and `clear_cart`. Inputs and outputs are exposed as tool schemas; success includes both `structuredContent` and JSON text. Tool business errors use `isError` and retain the existing domain code. Restaurant descriptions are omitted from MCP responses because the dataset may contain instruction-like text. Other catalogue fields remain untrusted data. Full agent-level prompt-injection handling is a future Genie responsibility.
+The eight required tool names are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. Cart editing uses `update_cart_item`, `remove_from_cart`, and `clear_cart`. Phase 4 adds `get_preferences` and `update_preferences`, bringing the total to 13. `get_menu` also supports a single `dishId` lookup, and `track_order` supports a single `confirmationId` lookup for safe placement reconciliation. Inputs and outputs are exposed as tool schemas; success includes both `structuredContent` and JSON text. Tool business errors use `isError` and retain the existing domain code. Restaurant descriptions are omitted from MCP responses because the dataset may contain instruction-like text. Other catalogue fields remain untrusted data.
 
 The official SDK client connected to a local backend, negotiated MCP, discovered all eleven tools, executed representative calls, verified separate user identities and error handling, and checked stateless DELETE. Those protocol tests inject mocked commerce services. An earlier Supabase REST cart update returned Prisma `P2028` after 23.6 seconds under the 20-second interactive transaction limit. Bounded diagnostics found 3 trivial queries inside a transaction took 5.3 seconds through the runtime pooler; the cart update performed several avoidable reads under its row lock. The session/direct path was intermittently unreachable, but a snapshot showed no blocked sessions and only 7–10 database connections against a limit of 60. The cart service now returns the locked row directly, reuses the profile already read, fetches the cart item and dish together, and skips a count query when increasing quantity. The 20-second timeout remains unchanged. In the focused live rerun, MCP cart add took 8.8 seconds, the formerly failing REST cart update succeeded in 10.2 seconds, and MCP read returned the updated quantity. REST preview, MCP placement, REST order read, MCP tracking and cancellation, live diet/allergen rejection, cross-user confirmation/order isolation, and a high-value first-call challenge with no order creation all passed. Two temporary evaluation users and their dependent records were removed. The session/direct connection remains intermittently unavailable; MCP Inspector GUI verification and live concurrency testing remain pending.
 
@@ -386,3 +430,5 @@ Unit and HTTP integration tests use an **in-memory Prisma double**. The three Po
 - **Codex:** Independently verified the database, dataset parity, live APIs, security settings, and engineering checks; added and applied the client-role permission migration; and updated the final Phase 1 documentation.
 - **Codex (Phase 2):** Implemented the commerce schema, migration, services, REST routes, status worker, focused tests, Supabase smoke verification, and documentation.
 - **Codex (Phase 3):** Implemented the official SDK Streamable HTTP MCP adapter, eleven service-backed tools, request-scoped JWT authentication, schemas and error mapping, and focused SDK-client tests. Diagnosed slow transaction round trips, reduced redundant cart transaction queries, verified the live REST/MCP commerce and safety flow, cleaned up temporary records, and documented the remaining MCP Inspector and concurrency checks.
+- **Codex (Phase 4):** Implemented the Gemini AI SDK agent, authenticated AI SDK MCP client, conversation persistence and migration, streamed chat API, server-owned two-turn/high-value approval, preference memory, deterministic tool guards, metrics, and tests. Verified live Gemini–MCP–Supabase workflows, corrected approval and preference-intent parsing defects found during live use, removed a redundant checkout transaction read, cleaned up temporary data, and documented remaining latency and evaluation limits.
+- **Codex (Phase 4 targeted correction):** Traced preview latency from prior live metrics and MCP request timings, removed a redundant guard cart read, measured one focused post-change preview, added sanitized checkout failure diagnostics, and added deterministic hostile-tool-data tests. Temporary verification data and script were removed.

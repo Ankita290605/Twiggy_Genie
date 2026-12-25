@@ -3,6 +3,7 @@ import { allergensSchema, citySchema, moneySchema, userDietSchema } from '../../
 import { addCartItemSchema, cartDishIdSchema, updateCartItemSchema } from '../cart/cart.schemas.js';
 import { cancelOrderSchema, orderIdSchema, placeOrderSchema, previewSchema } from '../orders/orders.schemas.js';
 import { restaurantIdSchema } from '../restaurants/restaurants.schemas.js';
+import { updatePreferencesSchema } from '../profile/profile.schemas.js';
 
 const page = z.number().int().min(1).max(100).default(1);
 const limit = z.number().int().min(1).max(50).default(20);
@@ -19,14 +20,14 @@ const filters = {
   limit,
 };
 export const searchInput = z.object({ ...filters, city: citySchema.optional(), cuisine: z.string().trim().min(1).max(100).optional(), open: z.boolean().optional(), includeClosed: z.boolean().optional() }).strict();
-export const menuInput = z.object({ restaurantId: restaurantIdSchema, ...filters }).strict();
+export const menuInput = z.object({ restaurantId: restaurantIdSchema.optional(), dishId: cartDishIdSchema.optional(), ...filters }).strict();
 export const addInput = addCartItemSchema;
 export const viewInput = z.object({}).strict();
 export const updateInput = updateCartItemSchema.extend({ dishId: cartDishIdSchema }).strict();
 export const removeInput = z.object({ dishId: cartDishIdSchema }).strict();
 export const previewInput = previewSchema;
 export const placeInput = placeOrderSchema;
-export const trackInput = z.object({ orderId: orderIdSchema }).strict();
+export const trackInput = z.object({ orderId: orderIdSchema.optional(), confirmationId: z.string().uuid().optional() }).strict();
 export const cancelInput = cancelOrderSchema.extend({ orderId: orderIdSchema }).strict();
 
 const money = z.string().regex(/^\d+\.\d{2}$/);
@@ -45,3 +46,5 @@ const orderItem = z.object({ id: z.string(), dishId: cartDishIdSchema, name: z.s
 const history = z.object({ previousStatus: z.string().nullable(), newStatus: z.string(), createdAt: z.string() });
 export const orderOutput = z.object({ id: z.string().uuid(), restaurantId: restaurantIdSchema, status: z.string(), totalAmount: money, deliveryAddress: z.string(), estimatedDeliveryAt: z.string(), nextStatusAt: z.string().nullable(), cancellationReason: z.string().nullable(), cancelledAt: z.string().nullable(), createdAt: z.string(), items: z.array(orderItem), history: z.array(history) });
 export const placedOutput = z.object({ order: orderOutput });
+export const preferencesInput = updatePreferencesSchema;
+export const preferencesOutput = z.object({ diet: userDietSchema, allergens: allergensSchema, defaultBudget: moneySchema.nullable(), preferredSpiceLevel: z.number().int().min(0).max(5).nullable(), preferredCuisines: z.array(z.string()), dislikedIngredients: z.array(z.string()) });
