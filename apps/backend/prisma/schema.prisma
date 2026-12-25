@@ -1,0 +1,125 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Note: Prisma schema syntax does not natively model PostgreSQL CHECK constraints.
+// The following 13 CHECK constraints are enforced in migrations/20261225000000_init/migration.sql
+// and MUST be preserved in all future migrations (do not drop during `prisma migrate dev` diffs):
+// - users_eval_no_login_chk: account_type = 'standard' OR password_hash = '!disabled:eval'
+// - user_profiles_budget_chk: default_budget IS NULL OR default_budget >= 0
+// - user_profiles_lat_chk: latitude IS NULL OR (latitude >= -90 AND latitude <= 90)
+// - user_profiles_lng_chk: longitude IS NULL OR (longitude >= -180 AND longitude <= 180)
+// - user_profiles_coords_pair_chk: (latitude IS NULL) = (longitude IS NULL)
+// - restaurants_lat_chk / restaurants_lng_chk / restaurants_rating_chk / restaurants_price_band_chk
+// - dishes_spice_level_chk (0..5) / dishes_price_chk / dishes_prep_minutes_chk / dishes_rating_chk
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserDiet {
+  veg
+  nonveg
+  jain
+  eggetarian
+}
+
+enum DishVegType {
+  veg
+  egg
+  nonveg
+}
+
+enum AccountType {
+  standard
+  eval
+}
+
+enum LocationSource {
+  user
+  city_default
+}
+
+model User {
+  id           String      @id @default(uuid()) @db.Uuid
+  name         String      @db.VarChar(120)
+  email        String      @unique @db.VarChar(254)
+  passwordHash String      @map("password_hash") @db.VarChar(255)
+  accountType  AccountType @default(standard) @map("account_type")
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  profile UserProfile?
+
+  @@index([accountType])
+  @@map("users")
+}
+
+model UserProfile {
+  userId          String          @id @map("user_id") @db.Uuid
+  deliveryAddress String?         @map("delivery_address") @db.VarChar(500)
+  city            String?         @db.VarChar(64)
+  latitude        Decimal?        @db.Decimal(9, 6)
+  longitude       Decimal?        @db.Decimal(9, 6)
+  locationSource  LocationSource? @map("location_source")
+  diet            UserDiet        @default(veg)
+  allergens       String[]        @default([])
+  defaultBudget   Decimal?        @map("default_budget") @db.Decimal(10, 2)
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([city])
+  @@index([diet])
+  @@map("user_profiles")
+}
+
+model Restaurant {
+  id          String   @id @db.VarChar(16)
+  name        String   @db.VarChar(200)
+  city        String   @db.VarChar(64)
+  cuisine     String   @db.VarChar(100)
+  description String   @db.Text
+  lat         Decimal  @db.Decimal(9, 6)
+  lng         Decimal  @db.Decimal(9, 6)
+  rating      Decimal  @db.Decimal(2, 1)
+  openHours   String   @map("open_hours") @db.VarChar(32)
+  isOpen      Boolean  @map("is_open")
+  priceBand   Int      @map("price_band")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  dishes Dish[]
+
+  @@index([city])
+  @@index([cuisine])
+  @@index([isOpen])
+  @@index([city, isOpen])
+  @@map("restaurants")
+}
+
+model Dish {
+  id           String      @id @db.VarChar(16)
+  restaurantId String      @map("restaurant_id") @db.VarChar(16)
+  name         String      @db.VarChar(200)
+  vegType      DishVegType @map("veg_type")
+  jainFriendly Boolean     @map("jain_friendly")
+  spiceLevel   Int         @map("spice_level")
+  allergens    String[]    @default([])
+  price        Decimal     @db.Decimal(10, 2)
+  prepMinutes  Int         @map("prep_minutes")
+  rating       Decimal     @db.Decimal(2, 1)
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+
+  @@index([restaurantId])
+  @@index([vegType])
+  @@index([price])
+  @@index([restaurantId, vegType])
+  @@map("dishes")
+}
