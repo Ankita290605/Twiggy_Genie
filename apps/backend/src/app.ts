@@ -23,6 +23,7 @@ import { OrderSimulator } from './modules/orders/order-simulator.js';
 import { createOrderRouter } from './modules/orders/orders.routes.js';
 import { MenuService, RestaurantService } from './modules/restaurants/restaurants.service.js';
 import { createRestaurantRouter } from './modules/restaurants/restaurants.routes.js';
+import { createMcpRouter } from './modules/mcp/mcp.routes.js';
 
 export interface AppDependencies {
   env: AppEnv;
@@ -34,6 +35,8 @@ export interface AppDependencies {
   etaService?: EtaService;
   cartService?: CartService;
   orderService?: OrderService;
+  menuService?: MenuService;
+  restaurantService?: RestaurantService;
   checkDatabase?: () => Promise<void>;
   enableRateLimiting?: boolean;
 }
@@ -70,8 +73,8 @@ export function createApp(deps: AppDependencies): CreatedApp {
   const cartService = deps.cartService ?? new CartService(prisma, etaService);
   const schedule = { acceptedSeconds: env.ORDER_ACCEPTED_SECONDS, preparingSeconds: env.ORDER_PREPARING_SECONDS, outForDeliverySeconds: env.ORDER_OUT_FOR_DELIVERY_SECONDS, deliveredSeconds: env.ORDER_DELIVERED_SECONDS };
   const orderService = deps.orderService ?? new OrderService(prisma, cartService, schedule);
-  const menuService = new MenuService(prisma, etaService);
-  const restaurantService = new RestaurantService(prisma, menuService);
+  const menuService = deps.menuService ?? new MenuService(prisma, etaService);
+  const restaurantService = deps.restaurantService ?? new RestaurantService(prisma, menuService);
   const orderSimulator = new OrderSimulator(prisma, schedule, env.ORDER_SIMULATOR_POLL_MS, env.ORDER_SIMULATOR_BATCH_SIZE);
 
   const checkDatabase = deps.checkDatabase ?? (() => verifyDatabaseConnection(prisma));
@@ -99,6 +102,11 @@ export function createApp(deps: AppDependencies): CreatedApp {
       trustProxyEnabled,
     },
     'Too many evaluation token requests. Please try again shortly.',
+  );
+
+  const mcpRateLimiter = createRateLimiter(
+    { windowMs: env.MCP_RATE_LIMIT_WINDOW_MS, max: env.MCP_RATE_LIMIT_MAX, enabled: enableRateLimiting, trustProxyEnabled },
+    'Too many MCP requests. Please try again shortly.',
   );
 
   const app = express();
@@ -153,6 +161,7 @@ export function createApp(deps: AppDependencies): CreatedApp {
   app.use('/api/restaurants', createRestaurantRouter(restaurantService, menuService, authenticate));
   app.use('/api/cart', createCartRouter(cartService, authenticate));
   app.use('/api/orders', createOrderRouter(orderService, authenticate));
+  app.use('/mcp', createMcpRouter({ restaurants: restaurantService, menu: menuService, cart: cartService, orders: orderService }, authenticate, mcpRateLimiter, env.corsOrigins));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

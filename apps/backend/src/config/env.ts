@@ -89,6 +89,8 @@ const envSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),
   EVAL_TOKEN_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
   EVAL_TOKEN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(120),
+  MCP_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
+  MCP_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(120),
   DELIVERY_SPEED_KMH: z.coerce.number().finite().positive().max(200).default(20),
   ORDER_SIMULATOR_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
   ORDER_SIMULATOR_POLL_MS: z.coerce.number().int().min(100).max(60000).default(5000),

@@ -1,4 +1,4 @@
-import { Prisma, type Cart, type PrismaClient } from '@prisma/client';
+import { Prisma, type Cart, type PrismaClient, type UserProfile } from '@prisma/client';
 import { AppError } from '../../shared/errors/app-error.js';
 import { EtaService } from '../commerce/eta.service.js';
 import { assertDishSafe, dishIssues, getCommerceProfile } from '../commerce/safety.js';
@@ -24,9 +24,9 @@ export async function withLockedCart<T>(prisma: PrismaClient, userId: string, wo
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       return await prisma.$transaction(async (tx) => {
-        const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM public.carts WHERE user_id = ${userId}::uuid FOR UPDATE`;
-        if (!rows[0]) throw AppError.notFound('Cart not found.', 'CART_NOT_FOUND');
-        const cart = await tx.cart.findUniqueOrThrow({ where: { id: rows[0].id } });
+        const rows = await tx.$queryRaw<Cart[]>`SELECT id, user_id AS "userId", restaurant_id AS "restaurantId", version, created_at AS "createdAt", updated_at AS "updatedAt" FROM public.carts WHERE user_id = ${userId}::uuid FOR UPDATE`;
+        const cart = rows[0];
+        if (!cart) throw AppError.notFound('Cart not found.', 'CART_NOT_FOUND');
         return work(tx, cart);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10000, timeout: 20000 });
     } catch (error) {
@@ -45,8 +45,8 @@ export class CartService {
     return this.summary(this.prisma, userId, cart?.id ?? null);
   }
 
-  async summary(db: PrismaClient | Tx, userId: string, cartId: string | null) {
-    const profile = await getCommerceProfile(db, userId);
+  async summary(db: PrismaClient | Tx, userId: string, cartId: string | null, knownProfile?: UserProfile) {
+    const profile = knownProfile ?? await getCommerceProfile(db, userId);
     if (!cartId) return { id: null, version: 0, restaurant: null, items: [], totalAmount: '0.00', eta: null, issues: [] as string[], defaultBudget: profile.defaultBudget?.toFixed(2) ?? null };
     const cart = await db.cart.findUnique({ where: { id: cartId }, include: { restaurant: true, items: { include: { dish: true }, orderBy: { dishId: 'asc' } } } });
     if (!cart || cart.userId !== userId) throw AppError.notFound('Cart not found.', 'CART_NOT_FOUND');
@@ -81,27 +81,28 @@ export class CartService {
       if (existing) await tx.cartItem.update({ where: { id: existing.id }, data: { quantity } });
       else await tx.cartItem.create({ data: { cartId: cart.id, dishId: dish.id, quantity } });
       await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: dish.restaurantId, version: { increment: 1 } } });
-      return this.summary(tx, userId, cart.id);
+      return this.summary(tx, userId, cart.id, profile);
     });
   }
 
   async setQuantity(userId: string, dishId: string, quantity: number) {
     return withLockedCart(this.prisma, userId, async (tx, cart) => {
-      const existing = await tx.cartItem.findUnique({ where: { cartId_dishId: { cartId: cart.id, dishId } } });
+      const existing = await tx.cartItem.findUnique({ where: { cartId_dishId: { cartId: cart.id, dishId } }, include: { dish: { include: { restaurant: true } } } });
       if (!existing) throw AppError.notFound('Cart item not found.', 'CART_ITEM_NOT_FOUND');
+      const profile = await getCommerceProfile(tx, userId);
       if (quantity > 0) {
-        const [profile, dish] = await Promise.all([getCommerceProfile(tx, userId), tx.dish.findUnique({ where: { id: dishId }, include: { restaurant: true } })]);
-        if (!dish) throw AppError.notFound('Dish not found.', 'DISH_NOT_FOUND');
+        const dish = existing.dish;
         if (!dish.restaurant.isOpen) throw AppError.conflict('Restaurant is closed.', 'RESTAURANT_CLOSED');
         assertDishSafe(dish, profile);
       }
       if (quantity === 0) await tx.cartItem.delete({ where: { id: existing.id } });
       else if (quantity !== existing.quantity) await tx.cartItem.update({ where: { id: existing.id }, data: { quantity } });
       if (quantity !== existing.quantity) {
-        const remaining = await tx.cartItem.count({ where: { cartId: cart.id } });
-        await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: remaining ? cart.restaurantId : null, version: { increment: 1 } } });
+        const hasItems = quantity > 0 || (await tx.cartItem.count({ where: { cartId: cart.id } })) > 0;
+        const restaurantId = hasItems ? cart.restaurantId : null;
+        await tx.cart.update({ where: { id: cart.id }, data: { restaurantId, version: { increment: 1 } } });
       }
-      return this.summary(tx, userId, cart.id);
+      return this.summary(tx, userId, cart.id, profile);
     });
   }
 

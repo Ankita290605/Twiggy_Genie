@@ -17,29 +17,30 @@ function harness() {
   ]);
   let cart: { id: string; userId: string; restaurantId: string | null; version: number } | null = null;
   const items = new Map<string, { id: string; cartId: string; dishId: string; quantity: number }>();
+  const reads = { profile: 0, cartAfterLock: 0, itemCount: 0 };
   const tx = {
-    $queryRaw: async () => cart ? [{ id: cart.id }] : [],
-    userProfile: { findUnique: async () => profile },
+    $queryRaw: async () => cart ? [{ ...cart }] : [],
+    userProfile: { findUnique: async () => { reads.profile++; return profile; } },
     dish: { findUnique: async ({ where }: { where: { id: string } }) => { const dish = dishes.get(where.id); return dish ? { ...dish, restaurant: restaurants.get(dish.restaurantId) } : null; } },
     cart: {
-      findUniqueOrThrow: async () => cart,
+      findUniqueOrThrow: async () => { reads.cartAfterLock++; return cart; },
       findUnique: async () => cart ? { ...cart, restaurant: cart.restaurantId ? restaurants.get(cart.restaurantId) : null, items: [...items.values()].map((item) => ({ ...item, dish: dishes.get(item.dishId) })) } : null,
       update: async ({ data }: { data: { restaurantId: string | null; version: { increment: number } } }) => { if (cart) { cart.restaurantId = data.restaurantId; cart.version += data.version.increment; } },
     },
     cartItem: {
-      findUnique: async ({ where }: { where: { cartId_dishId: { dishId: string } } }) => items.get(where.cartId_dishId.dishId) ?? null,
+      findUnique: async ({ where }: { where: { cartId_dishId: { dishId: string } } }) => { const item = items.get(where.cartId_dishId.dishId); const dish = dishes.get(where.cartId_dishId.dishId); return item && dish ? { ...item, dish: { ...dish, restaurant: restaurants.get(dish.restaurantId) } } : null; },
       create: async ({ data }: { data: { cartId: string; dishId: string; quantity: number } }) => { items.set(data.dishId, { id: `${data.dishId}-item`, ...data }); },
       update: async ({ where, data }: { where: { id: string }; data: { quantity: number } }) => { const item = [...items.values()].find((value) => value.id === where.id); if (item) item.quantity = data.quantity; },
       delete: async ({ where }: { where: { id: string } }) => { const item = [...items.values()].find((value) => value.id === where.id); if (item) items.delete(item.dishId); },
       deleteMany: async ({ where }: { where: { dishId?: string } }) => { const count = where.dishId ? Number(items.delete(where.dishId)) : items.size; if (!where.dishId) items.clear(); return { count }; },
-      count: async () => items.size,
+      count: async () => { reads.itemCount++; return items.size; },
     },
   };
   const db = { ...tx, cart: { ...tx.cart, findUnique: async ({ where }: { where: { userId?: string; id?: string } }) => {
     if (!cart || (where.userId && where.userId !== cart.userId)) return null;
     return tx.cart.findUnique();
   }, create: async ({ data }: { data: { userId: string } }) => { cart = { id: '83dcbbde-2a8e-4d85-af47-3e969619e257', userId: data.userId, restaurantId: null, version: 0 }; return cart; } }, $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
-  return { service: new CartService(db, new EtaService()), userId, profile, restaurants, dishes, items, getCart: () => cart };
+  return { service: new CartService(db, new EtaService()), userId, profile, restaurants, dishes, items, reads, getCart: () => cart };
 }
 
 async function code(work: () => Promise<unknown>): Promise<string> { try { await work(); return 'NO_ERROR'; } catch (error) { return (error as { code: string }).code; } }
@@ -85,5 +86,16 @@ describe('cart behavior (mocked persistence)', () => {
     expect(current.issues).toContain('DIET_INCOMPATIBLE');
     expect(current.items).toHaveLength(1);
     expect(h.items.has('D0001')).toBe(true);
+  });
+  it('updates a positive quantity under the row lock without redundant transaction reads', async () => {
+    const h = harness();
+    await h.service.add(h.userId, { dishId: 'D0001', quantity: 1, replaceCart: false });
+    h.reads.profile = 0;
+    h.reads.cartAfterLock = 0;
+    h.reads.itemCount = 0;
+    const updated = await h.service.setQuantity(h.userId, 'D0001', 2);
+    expect(updated.items[0]?.quantity).toBe(2);
+    expect(updated.version).toBe(2);
+    expect(h.reads).toEqual({ profile: 1, cartAfterLock: 0, itemCount: 0 });
   });
 });

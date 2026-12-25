@@ -12,7 +12,7 @@ function harness(totalAmount: string) {
   const orders: Array<Record<string, any>> = [];
   let clock = new Date('2026-12-25T12:00:00.000Z');
   const tx = {
-    $queryRaw: async (strings: TemplateStringsArray) => [{ id: strings[0]?.includes('order_confirmations') ? '31905c4d-930e-4a9b-83dc-97a1247a258f' : cart.id }],
+    $queryRaw: async (strings: TemplateStringsArray) => strings[0]?.includes('order_confirmations') ? [{ id: '31905c4d-930e-4a9b-83dc-97a1247a258f' }] : [{ ...cart }],
     cart: {
       findUniqueOrThrow: async () => ({ ...cart }),
       update: async ({ data }: { data: { version: { increment: number }; restaurantId: string | null } }) => { cart.version += data.version.increment; cart.restaurantId = data.restaurantId; },

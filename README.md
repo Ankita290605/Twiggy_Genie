@@ -2,7 +2,7 @@
 
 An AI-powered food ordering platform built for the India AI Open Round 2 AI Engineer (Build) challenge. The complete system will enable users to discover restaurants, manage carts, and place orders through natural-language conversations using the Model Context Protocol (MCP).
 
-> **Current Phase:** Phase 2 commerce backend implemented. MCP, the Genie application, and the frontend remain future work.
+> **Current Phase:** Phase 3 authenticated MCP backend implemented and the focused live REST/MCP commerce flow verified. The Genie application and frontend remain future work.
 
 ## Feature Status
 
@@ -29,9 +29,16 @@ An AI-powered food ordering platform built for the India AI Open Round 2 AI Engi
 - Order history, tracking, cancellation, and a PostgreSQL-backed status simulator
 - Six new tables in migration `20261225020000_commerce`, with client-role table privileges revoked
 
+### Implemented (Phase 3)
+
+- Official MCP TypeScript SDK `1.32.3` with stateless Streamable HTTP at `POST /mcp` inside the existing Express application
+- JWT bearer authentication on every MCP request, request-scoped identity, separate MCP rate limit, explicit Origin allowlist, and the existing 100 KB JSON limit
+- Eleven typed tools backed by the existing restaurant, menu, cart, and order services: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, `update_cart_item`, `remove_from_cart`, `clear_cart`
+- Structured and text tool results, MCP domain-error conversion, and catalogue outputs that omit untrusted restaurant descriptions
+- Official SDK client protocol tests against a running local HTTP server with mocked commerce services
+
 ### Planned (Subsequent Phases)
 
-- Authenticated Twiggy MCP Server over Streamable HTTP (reusing backend services & `TokenService`)
 - Evaluation runner using `dataset/intents.json` (`evals/`)
 - Genie conversational web application (React, Tailwind CSS, Vercel AI SDK, Gemini API)
 
@@ -190,6 +197,8 @@ Never commit `.env` or real database credentials.
 | `AUTH_RATE_LIMIT_MAX` | No | `20` | Max signup/login requests per window |
 | `EVAL_TOKEN_RATE_LIMIT_WINDOW_MS` | No | `60000` | Rate-limit window for `/api/eval/token` |
 | `EVAL_TOKEN_RATE_LIMIT_MAX` | No | `120` | Max eval token requests per window |
+| `MCP_RATE_LIMIT_WINDOW_MS` | No | `60000` | Rate-limit window for `/mcp` |
+| `MCP_RATE_LIMIT_MAX` | No | `120` | Max MCP requests per window |
 | `DELIVERY_SPEED_KMH` | No | `20` | Average speed used with straight-line distance for ETA estimates |
 | `ORDER_SIMULATOR_ENABLED` | No | `true` | Disable the periodic worker in tests or controlled smoke flows |
 | `ORDER_SIMULATOR_POLL_MS` | No | `5000` | Worker polling interval |
@@ -350,11 +359,21 @@ Provisions a fresh, isolated evaluation account (`accountType: "eval"`, unusable
 
 Search defaults to the stored city and always applies stored diet and allergens. Requested filters can narrow eligibility. Closed restaurants can be discovered explicitly and their menus viewed, but their dishes cannot be added or ordered. A stored default budget is advisory; `budget`, `maxPrice`, `maxTotal`, and `maxEtaMinutes` become hard limits only when explicitly supplied. Cart totals use current catalogue prices and exact decimal arithmetic. One user has one cart and one restaurant per non-empty cart. Changing restaurants requires `replaceCart: true`; every meaningful cart mutation increments its version and invalidates older confirmations.
 
-Preview never places an order. A confirmation expires after five minutes, belongs to one user and cart version, and is single-use. Price, profile, address, availability, and cart changes make it stale. Totals **strictly above INR 2000** require two placement calls: the first `POST /api/orders` returns `409 EXTRA_CONFIRMATION_REQUIRED` with a server-issued `extraApprovalToken`; after a distinct customer approval, call `POST /api/orders` again with the same `confirmationId`, `approval: "PLACE_ORDER"`, `extraApproval: "CONFIRM_HIGH_VALUE"`, and that token. Exactly INR 2000 needs one approval. The backend enforces separate requests and a challenge; it cannot prove a human provided consent. Future MCP and Genie clients must obtain approvals from distinct customer turns and must not treat model-generated fields as consent.
+Preview never places an order. A confirmation expires after five minutes, belongs to one user and cart version, and is single-use. Price, profile, address, availability, and cart changes make it stale. Totals **strictly above INR 2000** require two placement calls: the first REST placement or MCP `place_order` returns `EXTRA_CONFIRMATION_REQUIRED` with a server-issued `extraApprovalToken`; after a distinct customer approval, call placement again with the same `confirmationId`, `approval: "PLACE_ORDER"`, `extraApproval: "CONFIRM_HIGH_VALUE"`, and that token. Exactly INR 2000 needs one approval. The backend enforces separate requests and a challenge; it cannot prove a human provided consent. MCP clients and the future Genie agent must obtain approvals from distinct customer turns and must not treat model-generated fields as consent.
 
 ETA is `max(dish preparation minutes) + ceil(straight-line distance / speed × 60)`. It uses profile coordinates or the configured city-center fallback and assumes dishes prepare in parallel. It is an estimate based on straight-line distance, not a road route or guaranteed arrival time. Simulator offsets are separate from this estimate. The periodic worker uses persisted `next_status_at` and advances `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`; cancellation is allowed only while PLACED or ACCEPTED. There are no payments or refunds.
 
 ## Testing Notes
+
+### MCP client connection
+
+Start the backend with `pnpm dev`, obtain a JWT from `POST /api/eval/token` or normal login, then configure an MCP Streamable HTTP client (including MCP Inspector) with URL `http://localhost:5000/mcp` and header `Authorization: Bearer <token>`. Each POST authenticates independently. Stateless GET and DELETE return HTTP 405; no session ID or legacy SSE endpoint is used. A browser client must use an Origin listed in `CORS_ORIGIN`; CLI clients without an Origin header are accepted. Do not put real tokens in source files or logs.
+
+The eight required tool names are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. Cart editing uses `update_cart_item`, `remove_from_cart`, and `clear_cart`. Inputs and outputs are exposed as tool schemas; success includes both `structuredContent` and JSON text. Tool business errors use `isError` and retain the existing domain code. Restaurant descriptions are omitted from MCP responses because the dataset may contain instruction-like text. Other catalogue fields remain untrusted data. Full agent-level prompt-injection handling is a future Genie responsibility.
+
+The official SDK client connected to a local backend, negotiated MCP, discovered all eleven tools, executed representative calls, verified separate user identities and error handling, and checked stateless DELETE. Those protocol tests inject mocked commerce services. An earlier Supabase REST cart update returned Prisma `P2028` after 23.6 seconds under the 20-second interactive transaction limit. Bounded diagnostics found 3 trivial queries inside a transaction took 5.3 seconds through the runtime pooler; the cart update performed several avoidable reads under its row lock. The session/direct path was intermittently unreachable, but a snapshot showed no blocked sessions and only 7–10 database connections against a limit of 60. The cart service now returns the locked row directly, reuses the profile already read, fetches the cart item and dish together, and skips a count query when increasing quantity. The 20-second timeout remains unchanged. In the focused live rerun, MCP cart add took 8.8 seconds, the formerly failing REST cart update succeeded in 10.2 seconds, and MCP read returned the updated quantity. REST preview, MCP placement, REST order read, MCP tracking and cancellation, live diet/allergen rejection, cross-user confirmation/order isolation, and a high-value first-call challenge with no order creation all passed. Two temporary evaluation users and their dependent records were removed. The session/direct connection remains intermittently unavailable; MCP Inspector GUI verification and live concurrency testing remain pending.
+
+The Phase 3 suite has 70 passing tests, zero failed tests, and 3 skipped isolated PostgreSQL tests. The SDK-client tests use mocked commerce services; the focused live flow verifies actual persistence but does not prove concurrent transaction safety. Typecheck, lint, and build passed.
 
 The Phase 1 audit passed 50 automated tests and 17 live API checks. The Phase 2 full suite passed 66 tests, with 3 isolated PostgreSQL integration tests skipped. Schema validation, client generation, migration status, typecheck, lint, and build passed. A live Supabase smoke flow covered evaluation token, restaurant search, cart add/read, preview, placement, tracking, cancellation, and targeted smoke-record cleanup. PostgreSQL concurrency verification is deferred because no isolated test database was available; mocked tests do not establish database concurrency guarantees. Full live simulator lifecycle verification is also deferred; the live flow used deterministic cancellation, while simulator transitions were tested with a fake clock. Supabase Data API exposed-schema configuration remains unverified.
 
@@ -366,3 +385,4 @@ Unit and HTTP integration tests use an **in-memory Prisma double**. The three Po
 - **Antigravity (AI Coding Assistant):** Used to implement Phase 1 foundation, Prisma schema and migration SQL, dataset loader and seed script, domain utilities, authentication/profile/eval modules, automated tests, and documentation.
 - **Codex:** Independently verified the database, dataset parity, live APIs, security settings, and engineering checks; added and applied the client-role permission migration; and updated the final Phase 1 documentation.
 - **Codex (Phase 2):** Implemented the commerce schema, migration, services, REST routes, status worker, focused tests, Supabase smoke verification, and documentation.
+- **Codex (Phase 3):** Implemented the official SDK Streamable HTTP MCP adapter, eleven service-backed tools, request-scoped JWT authentication, schemas and error mapping, and focused SDK-client tests. Diagnosed slow transaction round trips, reduced redundant cart transaction queries, verified the live REST/MCP commerce and safety flow, cleaned up temporary records, and documented the remaining MCP Inspector and concurrency checks.

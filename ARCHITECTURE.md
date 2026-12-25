@@ -2,7 +2,7 @@
 
 ## Architectural Overview
 
-Twiggy Genie is a **feature-based modular monolith** inside a pnpm workspace. Phase 1 implements authentication, profiles, evaluation access, and the database foundation. Phase 2 adds the commerce backend. The future authenticated MCP server and Genie application can call the same services and domain utilities.
+Twiggy Genie is a **feature-based modular monolith** inside a pnpm workspace. Phase 1 implements authentication, profiles, evaluation access, and the database foundation. Phase 2 adds the commerce backend. Phase 3 adds an authenticated MCP adapter over the same services and domain utilities.
 
 ### Phase 1 (Implemented)
 
@@ -22,9 +22,15 @@ The configured database contains 120 restaurants and 3,000 dishes across 6 citie
 - `orders`: expiring confirmation snapshots, transactional placement, immutable item price snapshots, user-scoped tracking and cancellation, and a PostgreSQL-backed status simulator.
 - Migration `20261225020000_commerce` adds six tables, CHECK constraints, indexes, foreign keys, and client-role privilege revocations.
 
+### Phase 3 (Implemented)
+
+- `mcp`: official TypeScript SDK server embedded at `/mcp` using stateless Streamable HTTP. A fresh server and transport are created per authenticated POST, closed with the HTTP response, and are not persisted as sessions.
+- The Express bearer middleware verifies JWTs before MCP dispatch. A request-local user ID is passed to tool registrations; tool handlers call `RestaurantService`, `MenuService`, `CartService`, and `OrderService` directly. They do not call REST or Prisma.
+- Eleven tools have Zod input/output schemas, JSON text and structured success results, domain `isError` results, and read-only/mutation annotations. Restaurant descriptions are omitted from MCP outputs. Existing safety, cart versioning, confirmation, and order ownership checks stay in shared services.
+- The endpoint enforces the configured Origin allowlist for browser requests, the existing 100 KB JSON limit, and a dedicated in-memory rate limit. GET and DELETE return 405 in stateless mode.
+
 ### Planned Phases
 
-- Streamable HTTP MCP endpoint reusing `TokenService` and commerce services.
 - Evaluation harness consuming `dataset/intents.json`.
 - Frontend conversational web app (`apps/web`).
 
@@ -111,7 +117,7 @@ Beyond Prisma types, the initial SQL migration (`20261225000000_init`) adds 13 P
 
 ```mermaid
 sequenceDiagram
-    participant C as Client (REST / Future MCP)
+    participant C as Client (REST / MCP)
     participant API as Express App
     participant AS as AuthService
     participant TS as TokenService (HS256)
@@ -165,9 +171,11 @@ The Phase 1 audit passed 50 automated tests and 17 live API checks. Three Postgr
 
 The Phase 2 full suite passed 66 tests with the same three isolated PostgreSQL tests skipped. A sequential live Supabase commerce smoke flow verified search, cart, preview, placement, tracking, cancellation, and cleanup. PostgreSQL concurrency verification is deferred until an isolated test database is available. Full live simulator lifecycle verification is deferred; focused fake-clock tests cover transitions, and the live flow used deterministic cancellation. Supabase Data API exposed-schema configuration remains unverified.
 
+Phase 3 protocol integration uses the official MCP SDK client against a local HTTP backend with mocked commerce services. It verifies tool discovery, typed responses, authentication rejection, identity isolation, input validation, domain errors, and stateless method handling. The earlier `P2028` cart update ran 23.6 seconds against a 20-second interactive transaction limit. Bounded diagnostics showed 3 trivial in-transaction reads took 5.3 seconds on the runtime transaction pooler (port 6543, `pgbouncer=true`); the session/direct path intermittently failed to connect. A snapshot found no blocked sessions and 7–10 connections against a maximum of 60. `withLockedCart` now uses the row returned by its `FOR UPDATE` query; cart updates reuse the current profile, fetch the cart item and dish together, and avoid a redundant count when quantity remains positive. The timeout remains 20 seconds. The focused live workflow then passed the original MCP add → REST update → MCP read path (update 10.2 seconds), REST preview, MCP placement, REST order retrieval, MCP tracking/cancellation, diet/allergen rejection, cross-user isolation, and high-value first-call challenge without order creation. Two temporary evaluation users and their dependent records were deleted in dependency order. The suite finished with 70 passed, zero failed, and 3 isolated PostgreSQL tests skipped. Session/direct connectivity remains intermittent; the MCP Inspector GUI check and live concurrency test remain pending.
+
 ## Commerce Services, Confirmation, and Worker
 
-All commerce routes require the existing JWT middleware. Controllers parse strict Zod inputs and call `RestaurantService`, `MenuService`, `CartService`, or `OrderService` with the authenticated user ID; those services do not use Express objects. `EtaService` and shared safety helpers are reused by discovery, menu, cart summaries, and checkout. These service contracts correspond to the future MCP tools `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`; no MCP server or tools are implemented yet.
+All commerce routes require the existing JWT middleware. Controllers parse strict Zod inputs and call `RestaurantService`, `MenuService`, `CartService`, or `OrderService` with the authenticated user ID; those services do not use Express objects. `EtaService` and shared safety helpers are reused by discovery, menu, cart summaries, and checkout. The MCP adapter calls these same services after JWT verification and maps their domain errors to MCP tool errors.
 
 ETA uses haversine straight-line distance from profile coordinates or the city-center fallback. Travel minutes are `ceil(distance_km / speed_kmh × 60)` with speed defaulting to 20 km/h. Multi-item preparation uses the maximum dish preparation time, assuming parallel preparation. This is not a road-based ETA. Stored default budget is advisory; explicit price, total, and ETA limits are enforced.
 
@@ -179,7 +187,7 @@ The simulator polls due active orders in bounded batches using persisted `next_s
 
 ## Key Technical & Reusability Decisions
 
-1. **Single `TokenService` for REST and MCP:** JWT generation and verification are encapsulated in `TokenService` with explicit `HS256` pinning, `iss`, `aud`, `sub`, `exp`, and unique `jti`. The future MCP Streamable HTTP endpoint will reuse this exact verifier and identity context.
+1. **Single `TokenService` for REST and MCP:** JWT generation and verification are encapsulated in `TokenService` with explicit `HS256` pinning, `iss`, `aud`, `sub`, `exp`, and unique `jti`. The MCP Streamable HTTP endpoint reuses this verifier and a request-scoped identity context.
 2. **HTTP-agnostic Services:** `AuthService`, `ProfileService`, and `EvalService` take `PrismaClient` and domain objects as inputs rather than Express `req`/`res`, so MCP tools can call them directly without duplicating business logic or validation.
 3. **Strict Domain Utilities:** City normalization, allergen normalization, diet compatibility (`isDishCompatibleWithDiet`), allergen safety (`isDishSafeForAllergens`), and monetary validation live in `src/shared/utils/domain.ts`. Unknown user allergens throw validation errors instead of being silently dropped; unknown dish allergens fail closed.
 4. **No Generic Repository Layer:** Services call Prisma directly to avoid unnecessary boilerplate while keeping constructor injection for testing.
@@ -190,6 +198,6 @@ The simulator polls due active orders in bounded batches using persisted `next_s
 - **Prisma 6 over Prisma 7/8:** Pinned to `6.19.3` for stable Supabase dual-URL support (`DATABASE_URL` + `DIRECT_URL`), mature tooling compatibility, and predictable migration behavior.
 - **Sentinel password hash + `accountType` check for eval accounts:** Stores `!disabled:eval` (non-bcrypt, rejected by DB `CHECK` constraint and `AuthService.login()`) rather than burning bcrypt CPU on every eval token request, while preserving a non-nullable `password_hash` column.
 - **Explicit `locationSource` column:** Distinguishes deterministic city-center coordinates assigned to evaluation accounts (`city_default`) from user-supplied delivery coordinates (`user`), while leaving standard signups unset (`null`) until the user completes their profile.
-- **Prompt-injection safety:** Restaurant descriptions containing prompt injections are stored verbatim as inert text in PostgreSQL. Later phases (MCP & Genie) must treat catalogue fields as untrusted data with strict structural boundaries.
+- **Prompt-injection safety:** Restaurant descriptions containing prompt injections are stored verbatim as inert text in PostgreSQL and omitted from MCP tool responses. The future Genie agent must still treat all catalogue fields as untrusted data.
 - **Rate limiting:** Uses `express-rate-limit` in-memory store (no Redis dependency) with separate configurable limits for standard auth endpoints (`20 / 15m`) and automated evaluation token provisioning (`120 / 1m`).
 - **Mocked-persistence tests vs real DB tests:** Unit and HTTP tests use an in-memory Prisma double. Live API and read-only database checks were completed against Supabase; the three dedicated PostgreSQL integration tests remain skipped until a genuinely isolated test database is available.
