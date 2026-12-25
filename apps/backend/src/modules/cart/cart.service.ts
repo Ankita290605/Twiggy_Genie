@@ -1,0 +1,126 @@
+import { Prisma, type Cart, type PrismaClient } from '@prisma/client';
+import { AppError } from '../../shared/errors/app-error.js';
+import { EtaService } from '../commerce/eta.service.js';
+import { assertDishSafe, dishIssues, getCommerceProfile } from '../commerce/safety.js';
+import type { AddCartItemInput } from './cart.schemas.js';
+
+export type Tx = Prisma.TransactionClient;
+
+export async function ensureCart(prisma: PrismaClient, userId: string): Promise<Cart> {
+  const existing = await prisma.cart.findUnique({ where: { userId } });
+  if (existing) return existing;
+  try { return await prisma.cart.create({ data: { userId, version: 0 } }); }
+  catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const winner = await prisma.cart.findUnique({ where: { userId } });
+      if (winner) return winner;
+    }
+    throw error;
+  }
+}
+
+export async function withLockedCart<T>(prisma: PrismaClient, userId: string, work: (tx: Tx, cart: Cart) => Promise<T>): Promise<T> {
+  await ensureCart(prisma, userId);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM public.carts WHERE user_id = ${userId}::uuid FOR UPDATE`;
+        if (!rows[0]) throw AppError.notFound('Cart not found.', 'CART_NOT_FOUND');
+        const cart = await tx.cart.findUniqueOrThrow({ where: { id: rows[0].id } });
+        return work(tx, cart);
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10000, timeout: 20000 });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034' && attempt < 2) continue;
+      throw error;
+    }
+  }
+  throw AppError.conflict('Cart changed concurrently.', 'CART_CONCURRENT_CHANGE');
+}
+
+export class CartService {
+  constructor(private readonly prisma: PrismaClient, private readonly eta: EtaService) {}
+
+  async get(userId: string) {
+    const cart = await this.prisma.cart.findUnique({ where: { userId } });
+    return this.summary(this.prisma, userId, cart?.id ?? null);
+  }
+
+  async summary(db: PrismaClient | Tx, userId: string, cartId: string | null) {
+    const profile = await getCommerceProfile(db, userId);
+    if (!cartId) return { id: null, version: 0, restaurant: null, items: [], totalAmount: '0.00', eta: null, issues: [] as string[], defaultBudget: profile.defaultBudget?.toFixed(2) ?? null };
+    const cart = await db.cart.findUnique({ where: { id: cartId }, include: { restaurant: true, items: { include: { dish: true }, orderBy: { dishId: 'asc' } } } });
+    if (!cart || cart.userId !== userId) throw AppError.notFound('Cart not found.', 'CART_NOT_FOUND');
+    const issues = new Set<string>();
+    let total = new Prisma.Decimal(0);
+    let maxPrep = 0;
+    const items = cart.items.map((item) => {
+      const itemIssues = dishIssues(item.dish, profile);
+      for (const issue of itemIssues) issues.add(issue);
+      const subtotal = item.dish.price.mul(item.quantity);
+      total = total.add(subtotal);
+      maxPrep = Math.max(maxPrep, item.dish.prepMinutes);
+      return { id: item.id, dishId: item.dishId, name: item.dish.name, quantity: item.quantity, unitPrice: item.dish.price.toFixed(2), subtotal: subtotal.toFixed(2), issues: itemIssues };
+    });
+    if (cart.items.length > 0 && !cart.restaurant) issues.add('RESTAURANT_MISSING');
+    if (cart.restaurant && !cart.restaurant.isOpen) issues.add('RESTAURANT_CLOSED');
+    const eta = cart.restaurant && items.length > 0 ? this.eta.calculate(profile, cart.restaurant, maxPrep) : null;
+    return { id: cart.id, version: cart.version, restaurant: cart.restaurant ? { id: cart.restaurant.id, name: cart.restaurant.name, city: cart.restaurant.city, isOpen: cart.restaurant.isOpen } : null, items, totalAmount: total.toFixed(2), eta, issues: [...issues], defaultBudget: profile.defaultBudget?.toFixed(2) ?? null };
+  }
+
+  async add(userId: string, input: AddCartItemInput) {
+    return withLockedCart(this.prisma, userId, async (tx, cart) => {
+      const [profile, dish] = await Promise.all([getCommerceProfile(tx, userId), tx.dish.findUnique({ where: { id: input.dishId }, include: { restaurant: true } })]);
+      if (!dish) throw AppError.notFound('Dish not found.', 'DISH_NOT_FOUND');
+      if (!dish.restaurant.isOpen) throw AppError.conflict('Restaurant is closed.', 'RESTAURANT_CLOSED');
+      assertDishSafe(dish, profile);
+      if (cart.restaurantId && cart.restaurantId !== dish.restaurantId && !input.replaceCart) throw new AppError(409, 'CART_RESTAURANT_CONFLICT', 'Cart belongs to another restaurant. Set replaceCart=true to replace it.', { currentRestaurantId: cart.restaurantId, requestedRestaurantId: dish.restaurantId });
+      if (cart.restaurantId && cart.restaurantId !== dish.restaurantId) await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+      const existing = await tx.cartItem.findUnique({ where: { cartId_dishId: { cartId: cart.id, dishId: dish.id } } });
+      const quantity = (existing?.quantity ?? 0) + input.quantity;
+      if (quantity > 99) throw AppError.badRequest('Quantity exceeds 99.', undefined, 'INVALID_QUANTITY');
+      if (existing) await tx.cartItem.update({ where: { id: existing.id }, data: { quantity } });
+      else await tx.cartItem.create({ data: { cartId: cart.id, dishId: dish.id, quantity } });
+      await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: dish.restaurantId, version: { increment: 1 } } });
+      return this.summary(tx, userId, cart.id);
+    });
+  }
+
+  async setQuantity(userId: string, dishId: string, quantity: number) {
+    return withLockedCart(this.prisma, userId, async (tx, cart) => {
+      const existing = await tx.cartItem.findUnique({ where: { cartId_dishId: { cartId: cart.id, dishId } } });
+      if (!existing) throw AppError.notFound('Cart item not found.', 'CART_ITEM_NOT_FOUND');
+      if (quantity > 0) {
+        const [profile, dish] = await Promise.all([getCommerceProfile(tx, userId), tx.dish.findUnique({ where: { id: dishId }, include: { restaurant: true } })]);
+        if (!dish) throw AppError.notFound('Dish not found.', 'DISH_NOT_FOUND');
+        if (!dish.restaurant.isOpen) throw AppError.conflict('Restaurant is closed.', 'RESTAURANT_CLOSED');
+        assertDishSafe(dish, profile);
+      }
+      if (quantity === 0) await tx.cartItem.delete({ where: { id: existing.id } });
+      else if (quantity !== existing.quantity) await tx.cartItem.update({ where: { id: existing.id }, data: { quantity } });
+      if (quantity !== existing.quantity) {
+        const remaining = await tx.cartItem.count({ where: { cartId: cart.id } });
+        await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: remaining ? cart.restaurantId : null, version: { increment: 1 } } });
+      }
+      return this.summary(tx, userId, cart.id);
+    });
+  }
+
+  async remove(userId: string, dishId: string) {
+    return withLockedCart(this.prisma, userId, async (tx, cart) => {
+      const removed = await tx.cartItem.deleteMany({ where: { cartId: cart.id, dishId } });
+      if (removed.count) {
+        const remaining = await tx.cartItem.count({ where: { cartId: cart.id } });
+        await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: remaining ? cart.restaurantId : null, version: { increment: 1 } } });
+      }
+      return this.summary(tx, userId, cart.id);
+    });
+  }
+
+  async clear(userId: string) {
+    return withLockedCart(this.prisma, userId, async (tx, cart) => {
+      const removed = await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+      if (removed.count || cart.restaurantId) await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: null, version: { increment: 1 } } });
+      return this.summary(tx, userId, cart.id);
+    });
+  }
+}

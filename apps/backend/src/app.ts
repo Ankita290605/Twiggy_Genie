@@ -15,6 +15,14 @@ import { createEvalRouter } from './modules/eval/eval.routes.js';
 import { EvalService } from './modules/eval/eval.service.js';
 import { createProfileRouter } from './modules/profile/profile.routes.js';
 import { ProfileService } from './modules/profile/profile.service.js';
+import { EtaService } from './modules/commerce/eta.service.js';
+import { CartService } from './modules/cart/cart.service.js';
+import { createCartRouter } from './modules/cart/cart.routes.js';
+import { OrderService } from './modules/orders/orders.service.js';
+import { OrderSimulator } from './modules/orders/order-simulator.js';
+import { createOrderRouter } from './modules/orders/orders.routes.js';
+import { MenuService, RestaurantService } from './modules/restaurants/restaurants.service.js';
+import { createRestaurantRouter } from './modules/restaurants/restaurants.routes.js';
 
 export interface AppDependencies {
   env: AppEnv;
@@ -23,6 +31,9 @@ export interface AppDependencies {
   authService?: AuthService;
   profileService?: ProfileService;
   evalService?: EvalService;
+  etaService?: EtaService;
+  cartService?: CartService;
+  orderService?: OrderService;
   checkDatabase?: () => Promise<void>;
   enableRateLimiting?: boolean;
 }
@@ -33,6 +44,10 @@ export interface CreatedApp {
   authService: AuthService;
   profileService: ProfileService;
   evalService: EvalService;
+  etaService: EtaService;
+  cartService: CartService;
+  orderService: OrderService;
+  orderSimulator: OrderSimulator;
 }
 
 export function createApp(deps: AppDependencies): CreatedApp {
@@ -51,6 +66,13 @@ export function createApp(deps: AppDependencies): CreatedApp {
     deps.authService ?? new AuthService(prisma, tokenService, env.BCRYPT_SALT_ROUNDS);
   const profileService = deps.profileService ?? new ProfileService(prisma);
   const evalService = deps.evalService ?? new EvalService(prisma, tokenService);
+  const etaService = deps.etaService ?? new EtaService(env.DELIVERY_SPEED_KMH);
+  const cartService = deps.cartService ?? new CartService(prisma, etaService);
+  const schedule = { acceptedSeconds: env.ORDER_ACCEPTED_SECONDS, preparingSeconds: env.ORDER_PREPARING_SECONDS, outForDeliverySeconds: env.ORDER_OUT_FOR_DELIVERY_SECONDS, deliveredSeconds: env.ORDER_DELIVERED_SECONDS };
+  const orderService = deps.orderService ?? new OrderService(prisma, cartService, schedule);
+  const menuService = new MenuService(prisma, etaService);
+  const restaurantService = new RestaurantService(prisma, menuService);
+  const orderSimulator = new OrderSimulator(prisma, schedule, env.ORDER_SIMULATOR_POLL_MS, env.ORDER_SIMULATOR_BATCH_SIZE);
 
   const checkDatabase = deps.checkDatabase ?? (() => verifyDatabaseConnection(prisma));
   const enableRateLimiting = deps.enableRateLimiting ?? true;
@@ -128,9 +150,12 @@ export function createApp(deps: AppDependencies): CreatedApp {
   app.use('/api/auth', createAuthRouter(authService, authenticate, authRateLimiter));
   app.use('/api/profile', createProfileRouter(profileService, authenticate));
   app.use('/api/eval', createEvalRouter(evalService, evalRateLimiter));
+  app.use('/api/restaurants', createRestaurantRouter(restaurantService, menuService, authenticate));
+  app.use('/api/cart', createCartRouter(cartService, authenticate));
+  app.use('/api/orders', createOrderRouter(orderService, authenticate));
 
   app.use(notFoundHandler);
   app.use(errorHandler);
 
-  return { app, tokenService, authService, profileService, evalService };
+  return { app, tokenService, authService, profileService, evalService, etaService, cartService, orderService, orderSimulator };
 }

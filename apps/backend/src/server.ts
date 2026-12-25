@@ -18,7 +18,7 @@ async function bootstrap(): Promise<void> {
     process.exit(1);
   }
 
-  const { app, authService } = createApp({ env, prisma });
+  const { app, authService, orderSimulator } = createApp({ env, prisma });
   await authService.warmUp();
 
   const server = app.listen(env.PORT, () => {
@@ -27,6 +27,7 @@ async function bootstrap(): Promise<void> {
       environment: env.NODE_ENV,
     });
   });
+  if (env.ORDER_SIMULATOR_ENABLED) orderSimulator.start();
 
   let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -34,9 +35,11 @@ async function bootstrap(): Promise<void> {
       return;
     }
     shuttingDown = true;
+    const workerStopped = orderSimulator.stop();
     logger.info('Graceful shutdown initiated.', { signal });
 
     server.close(async (closeErr) => {
+      await workerStopped;
       if (closeErr) {
         logger.error('Error while closing HTTP server.', {
           errorName: closeErr.name,

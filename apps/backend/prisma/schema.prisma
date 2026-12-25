@@ -52,6 +52,9 @@ model User {
   updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   profile UserProfile?
+  cart Cart?
+  confirmations OrderConfirmation[]
+  orders Order[]
 
   @@index([accountType])
   @@map("users")
@@ -93,6 +96,8 @@ model Restaurant {
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   dishes Dish[]
+  carts Cart[]
+  orders Order[]
 
   @@index([city])
   @@index([cuisine])
@@ -116,10 +121,120 @@ model Dish {
   updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  cartItems CartItem[]
+  orderItems OrderItem[]
 
   @@index([restaurantId])
   @@index([vegType])
   @@index([price])
   @@index([restaurantId, vegType])
   @@map("dishes")
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  PREPARING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+model Cart {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @unique @map("user_id") @db.Uuid
+  restaurantId String? @map("restaurant_id") @db.VarChar(16)
+  version Int @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant Restaurant? @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  items CartItem[]
+  confirmations OrderConfirmation[]
+  @@map("carts")
+}
+
+model CartItem {
+  id String @id @default(uuid()) @db.Uuid
+  cartId String @map("cart_id") @db.Uuid
+  dishId String @map("dish_id") @db.VarChar(16)
+  quantity Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  dish Dish @relation(fields: [dishId], references: [id], onDelete: Restrict)
+  @@unique([cartId, dishId])
+  @@index([cartId])
+  @@map("cart_items")
+}
+
+model OrderConfirmation {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  cartId String @map("cart_id") @db.Uuid
+  cartVersion Int @map("cart_version")
+  quotedTotal Decimal @map("quoted_total") @db.Decimal(10, 2)
+  snapshot Json @db.JsonB
+  requiresExtraConfirmation Boolean @map("requires_extra_confirmation")
+  initialApprovedAt DateTime? @map("initial_approved_at") @db.Timestamptz(6)
+  extraApprovalHash String? @map("extra_approval_hash") @db.VarChar(64)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  order Order?
+  @@index([userId, expiresAt])
+  @@index([cartId, cartVersion])
+  @@map("order_confirmations")
+}
+
+model Order {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  restaurantId String @map("restaurant_id") @db.VarChar(16)
+  confirmationId String @unique @map("confirmation_id") @db.Uuid
+  status OrderStatus @default(PLACED)
+  totalAmount Decimal @map("total_amount") @db.Decimal(10, 2)
+  deliveryAddress String @map("delivery_address") @db.VarChar(500)
+  estimatedDeliveryAt DateTime @map("estimated_delivery_at") @db.Timestamptz(6)
+  nextStatusAt DateTime? @map("next_status_at") @db.Timestamptz(6)
+  cancellationReason String? @map("cancellation_reason") @db.VarChar(500)
+  cancelledAt DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  confirmation OrderConfirmation @relation(fields: [confirmationId], references: [id], onDelete: Restrict)
+  items OrderItem[]
+  history OrderStatusHistory[]
+  @@index([userId, createdAt, id])
+  @@index([status, nextStatusAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id String @id @default(uuid()) @db.Uuid
+  orderId String @map("order_id") @db.Uuid
+  dishId String @map("dish_id") @db.VarChar(16)
+  dishName String @map("dish_name") @db.VarChar(200)
+  quantity Int
+  unitPrice Decimal @map("unit_price") @db.Decimal(10, 2)
+  subtotal Decimal @db.Decimal(10, 2)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  dish Dish @relation(fields: [dishId], references: [id], onDelete: Restrict)
+  @@index([orderId])
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id String @id @default(uuid()) @db.Uuid
+  orderId String @map("order_id") @db.Uuid
+  previousStatus OrderStatus? @map("previous_status")
+  newStatus OrderStatus @map("new_status")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  @@index([orderId, createdAt, id])
+  @@map("order_status_history")
 }

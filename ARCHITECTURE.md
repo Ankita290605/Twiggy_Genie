@@ -2,7 +2,7 @@
 
 ## Architectural Overview
 
-Twiggy Genie is designed as a **feature-based modular monolith** inside a pnpm workspace monorepo. Phase 1 implements authentication, profiles, evaluation access, and the database foundation. The later commerce API, authenticated MCP Streamable HTTP server, and Genie web agent are planned to reuse the backend services, domain utilities, Prisma client, and JWT `TokenService`.
+Twiggy Genie is a **feature-based modular monolith** inside a pnpm workspace. Phase 1 implements authentication, profiles, evaluation access, and the database foundation. Phase 2 adds the commerce backend. The future authenticated MCP server and Genie application can call the same services and domain utilities.
 
 ### Phase 1 (Implemented)
 
@@ -14,14 +14,21 @@ Twiggy Genie is designed as a **feature-based modular monolith** inside a pnpm w
 
 The configured database contains 120 restaurants and 3,000 dishes across 6 cities, with 9 closed restaurants and zero orphan dishes. The catalogue matched the source dataset in the Phase 1 audit. A full remote seed idempotency rerun remains deferred because the audit run was interrupted for time and cost.
 
+### Phase 2 (Implemented)
+
+- `restaurants`: authenticated restaurant discovery and menu retrieval with combined dish-level diet, allergen, price, spice, rating, and ETA filtering.
+- `commerce`: shared safety checks and configurable straight-line ETA calculation.
+- `cart`: one persistent cart per user, one restaurant per non-empty cart, exact decimal totals, row-locked versioned mutations, and explicit restaurant replacement.
+- `orders`: expiring confirmation snapshots, transactional placement, immutable item price snapshots, user-scoped tracking and cancellation, and a PostgreSQL-backed status simulator.
+- Migration `20261225020000_commerce` adds six tables, CHECK constraints, indexes, foreign keys, and client-role privilege revocations.
+
 ### Planned Phases
 
-- `restaurants`, `dishes`, `carts`, `orders`, and delivery simulation modules.
 - Streamable HTTP MCP endpoint reusing `TokenService` and commerce services.
 - Evaluation harness consuming `dataset/intents.json`.
 - Frontend conversational web app (`apps/web`).
 
-## Database Schema & Relationships (Phase 1)
+## Database Schema & Relationships
 
 ```mermaid
 erDiagram
@@ -83,6 +90,10 @@ erDiagram
         timestamptz updated_at
     }
 ```
+
+Phase 2 adds `carts` (unique `user_id`, optional restaurant, version) and `cart_items` (unique cart/dish pair and bounded positive quantity). `order_confirmations` belongs to a user and cart and stores the quoted total, JSONB snapshot, cart version, expiry, consumption time, and high-value approval challenge state. `orders` belongs to a user, restaurant, and unique confirmation; `order_items` stores dish names and prices at order time; `order_status_history` records every transition. Order item foreign keys preserve catalogue identity while snapshots preserve historical price and name. The migration adds indexes for cart retrieval, confirmation ownership/expiry, user order history, due simulator work, and status history.
+
+Eight new SQL CHECK constraints enforce non-negative cart/confirmation versions and totals, positive bounded quantities, confirmation expiry after creation, and valid item subtotals. The migration creates UUID identifiers through Prisma and introduces no sequences or database functions.
 
 ### Data Integrity Constraints (13 Raw SQL `CHECK` Constraints)
 
@@ -148,9 +159,23 @@ sequenceDiagram
 
 ## Database Access Boundary and Verification
 
-The server uses Prisma with the `postgres` database role. Migration `20261225010000_revoke_client_table_privileges` removes all table privileges, including `TRUNCATE`, from `anon`, `authenticated`, and `PUBLIC` on `users`, `user_profiles`, `restaurants`, and `dishes`. The client roles have no inherited or effective table privileges; the server role retains the access required for normal operation. RLS is disabled on these tables because Phase 1 does not grant direct client table access. Supabase Data API exposed-schema configuration was not independently verified. Direct client access in a later phase requires a fresh RLS and Data API review.
+The server uses Prisma with the `postgres` database role. Migration `20261225010000_revoke_client_table_privileges` removes client-role privileges from the original four tables; `20261225020000_commerce` does the same for the six commerce tables. `anon`, `authenticated`, and `PUBLIC` have no effective table privileges on the new tables. The server role retains normal access. RLS is disabled because the application uses server-side Prisma rather than direct client table access. Supabase Data API exposed-schema configuration was not independently verified. Direct client access in a later phase requires a fresh RLS and Data API review.
 
 The Phase 1 audit passed 50 automated tests and 17 live API checks. Three PostgreSQL integration tests were skipped because no genuinely isolated test database was configured. The remote seed rerun was interrupted, so complete seed idempotency verification remains deferred.
+
+The Phase 2 full suite passed 66 tests with the same three isolated PostgreSQL tests skipped. A sequential live Supabase commerce smoke flow verified search, cart, preview, placement, tracking, cancellation, and cleanup. PostgreSQL concurrency verification is deferred until an isolated test database is available. Full live simulator lifecycle verification is deferred; focused fake-clock tests cover transitions, and the live flow used deterministic cancellation. Supabase Data API exposed-schema configuration remains unverified.
+
+## Commerce Services, Confirmation, and Worker
+
+All commerce routes require the existing JWT middleware. Controllers parse strict Zod inputs and call `RestaurantService`, `MenuService`, `CartService`, or `OrderService` with the authenticated user ID; those services do not use Express objects. `EtaService` and shared safety helpers are reused by discovery, menu, cart summaries, and checkout. These service contracts correspond to the future MCP tools `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`; no MCP server or tools are implemented yet.
+
+ETA uses haversine straight-line distance from profile coordinates or the city-center fallback. Travel minutes are `ceil(distance_km / speed_kmh × 60)` with speed defaulting to 20 km/h. Multi-item preparation uses the maximum dish preparation time, assuming parallel preparation. This is not a road-based ETA. Stored default budget is advisory; explicit price, total, and ETA limits are enforced.
+
+Cart mutation and placement lock the user's cart row inside a serializable transaction. Confirmation snapshots bind cart version, restaurant, items, prices, relevant profile fields, delivery address, and explicit limits. Preview stores a five-minute, single-use confirmation without placing an order. Placement rechecks the snapshot, eligibility, price, expiry, ownership, and consumption before writing the order, immutable item snapshots, initial history, consumed confirmation, and cleared versioned cart in one transaction. A unique order `confirmation_id` prevents duplicate placement. Cart changes invalidate older confirmations.
+
+Orders strictly above INR 2000 require a separate server-issued challenge after the first explicit placement approval request. A second request must include `extraApproval: "CONFIRM_HIGH_VALUE"` and the challenge token. The backend enforces this two-request protocol but cannot attest human consent; future Genie and external MCP clients must obtain approvals in distinct customer turns. Model-generated fields alone do not establish customer authorization. Exactly INR 2000 uses one approval.
+
+The simulator polls due active orders in bounded batches using persisted `next_status_at`. It locks each row with `FOR UPDATE SKIP LOCKED`, updates status and history atomically, and advances one step per tick through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. Default offsets from creation are 15, 30, 90, and 150 seconds; polling defaults to five seconds. Cancellation locks the same order row, allows only PLACED or ACCEPTED, and clears the next transition. Timings are separate from customer-facing ETA and the worker can be disabled for tests. In-memory rate limiting and straight-line ETA remain deployment limitations; there are no payments, refunds, MCP transport, or Genie agent in Phase 2.
 
 ## Key Technical & Reusability Decisions
 

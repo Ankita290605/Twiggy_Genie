@@ -1,0 +1,88 @@
+import type { Dish, Prisma, PrismaClient, Restaurant, UserProfile } from '@prisma/client';
+import { AppError } from '../../shared/errors/app-error.js';
+import { normalizeAllergens } from '../../shared/utils/domain.js';
+import { EtaService } from '../commerce/eta.service.js';
+import { dishIssues, getCommerceProfile, type DishLimits } from '../commerce/safety.js';
+import type { MenuFilters, RestaurantFilters } from './restaurants.schemas.js';
+
+function limits(filters: MenuFilters): DishLimits {
+  return { diet: filters.diet, allergens: filters.allergens, maxPrice: filters.maxPrice !== undefined && filters.budget !== undefined ? Math.min(filters.maxPrice, filters.budget) : filters.maxPrice ?? filters.budget, spiceLevel: filters.spiceLevel, minRating: filters.minRating, search: filters.search };
+}
+
+function restaurantView(restaurant: Restaurant) {
+  return { id: restaurant.id, name: restaurant.name, city: restaurant.city, cuisine: restaurant.cuisine, description: restaurant.description, rating: Number(restaurant.rating), isOpen: restaurant.isOpen, orderable: restaurant.isOpen, priceBand: restaurant.priceBand, openHours: restaurant.openHours };
+}
+
+export class MenuService {
+  constructor(private readonly prisma: PrismaClient, private readonly eta: EtaService) {}
+
+  async list(userId: string, restaurantId: string, filters: MenuFilters) {
+    const [profile, restaurant] = await Promise.all([getCommerceProfile(this.prisma, userId), this.prisma.restaurant.findUnique({ where: { id: restaurantId } })]);
+    if (!restaurant) throw AppError.notFound('Restaurant not found.', 'RESTAURANT_NOT_FOUND');
+    normalizeAllergens([...(profile.allergens ?? []), ...(filters.allergens ?? [])]);
+    const dishes = await this.prisma.dish.findMany({ where: { restaurantId }, orderBy: { id: 'asc' }, take: 5000 });
+    const eligible = this.filterDishes(dishes, profile, restaurant, filters);
+    const start = (filters.page - 1) * filters.limit;
+    return { restaurant: restaurantView(restaurant), defaultBudget: profile.defaultBudget?.toFixed(2) ?? null, items: eligible.slice(start, start + filters.limit), page: filters.page, limit: filters.limit, hasMore: eligible.length > start + filters.limit };
+  }
+
+  filterDishes(dishes: Dish[], profile: UserProfile, restaurant: Restaurant, filters: MenuFilters) {
+    const selected: ReturnType<MenuService['dishView']>[] = [];
+    const rule = limits(filters);
+    for (const dish of dishes) {
+      if (dishIssues(dish, profile, rule).length > 0) continue;
+      const eta = this.eta.calculate(profile, restaurant, dish.prepMinutes);
+      if (filters.maxEtaMinutes !== undefined && eta.estimatedDeliveryMinutes > filters.maxEtaMinutes) continue;
+      selected.push(this.dishView(dish, eta, restaurant.isOpen));
+    }
+    return selected;
+  }
+
+  private dishView(dish: Dish, eta: ReturnType<EtaService['calculate']>, isOpen: boolean) {
+    return { id: dish.id, restaurantId: dish.restaurantId, name: dish.name, vegType: dish.vegType, jainFriendly: dish.jainFriendly, spiceLevel: dish.spiceLevel, allergens: dish.allergens, price: dish.price.toFixed(2), rating: Number(dish.rating), prepMinutes: dish.prepMinutes, available: isOpen, eta };
+  }
+}
+
+export class RestaurantService {
+  constructor(private readonly prisma: PrismaClient, private readonly menu: MenuService) {}
+
+  async get(userId: string, id: string) {
+    await getCommerceProfile(this.prisma, userId);
+    const restaurant = await this.prisma.restaurant.findUnique({ where: { id } });
+    if (!restaurant) throw AppError.notFound('Restaurant not found.', 'RESTAURANT_NOT_FOUND');
+    return restaurantView(restaurant);
+  }
+
+  async search(userId: string, filters: RestaurantFilters) {
+    const profile = await getCommerceProfile(this.prisma, userId);
+    normalizeAllergens([...(profile.allergens ?? []), ...(filters.allergens ?? [])]);
+    const city = filters.city ?? profile.city ?? undefined;
+    const where: Prisma.RestaurantWhereInput = {
+      ...(city ? { city } : {}),
+      ...(filters.cuisine ? { cuisine: { contains: filters.cuisine, mode: 'insensitive' } } : {}),
+      ...(filters.open !== undefined ? { isOpen: filters.open } : filters.includeClosed ? {} : { isOpen: true }),
+      ...(filters.search ? { OR: [{ name: { contains: filters.search, mode: 'insensitive' } }, { cuisine: { contains: filters.search, mode: 'insensitive' } }, { description: { contains: filters.search, mode: 'insensitive' } }, { dishes: { some: { name: { contains: filters.search, mode: 'insensitive' } } } }] } : {}),
+      ...(filters.minRating !== undefined ? { rating: { gte: filters.minRating } } : {}),
+    };
+    const needed = filters.page * filters.limit + 1;
+    const matched: Array<{ restaurant: ReturnType<typeof restaurantView>; matchingDishes: ReturnType<MenuService['filterDishes']> }> = [];
+    let afterId: string | undefined;
+    while (matched.length < needed) {
+      const batch: Restaurant[] = await this.prisma.restaurant.findMany({ where: { ...where, ...(afterId ? { id: { gt: afterId } } : {}) }, orderBy: { id: 'asc' }, take: 50 });
+      if (batch.length === 0) break;
+      afterId = batch[batch.length - 1]?.id;
+      const dishes = await this.prisma.dish.findMany({ where: { restaurantId: { in: batch.map((r) => r.id) } }, orderBy: [{ restaurantId: 'asc' }, { id: 'asc' }], take: 10000 });
+      const grouped = new Map<string, Dish[]>();
+      for (const dish of dishes) grouped.set(dish.restaurantId, [...(grouped.get(dish.restaurantId) ?? []), dish]);
+      for (const restaurant of batch) {
+        const restaurantMatchesSearch = filters.search !== undefined && [restaurant.name, restaurant.cuisine, restaurant.description].some((value) => value.toLowerCase().includes(filters.search!.toLowerCase()));
+        const dishFilters = { ...filters, minRating: undefined, search: restaurantMatchesSearch ? undefined : filters.search };
+        const compatible = this.menu.filterDishes(grouped.get(restaurant.id) ?? [], profile, restaurant, dishFilters);
+        if (compatible.length > 0) matched.push({ restaurant: restaurantView(restaurant), matchingDishes: compatible.slice(0, 3) });
+      }
+      if (batch.length < 50) break;
+    }
+    const start = (filters.page - 1) * filters.limit;
+    return { items: matched.slice(start, start + filters.limit), page: filters.page, limit: filters.limit, hasMore: matched.length > start + filters.limit, defaultBudget: profile.defaultBudget?.toFixed(2) ?? null };
+  }
+}

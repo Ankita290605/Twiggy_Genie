@@ -89,6 +89,14 @@ const envSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),
   EVAL_TOKEN_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
   EVAL_TOKEN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(120),
+  DELIVERY_SPEED_KMH: z.coerce.number().finite().positive().max(200).default(20),
+  ORDER_SIMULATOR_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+  ORDER_SIMULATOR_POLL_MS: z.coerce.number().int().min(100).max(60000).default(5000),
+  ORDER_SIMULATOR_BATCH_SIZE: z.coerce.number().int().min(1).max(200).default(50),
+  ORDER_ACCEPTED_SECONDS: z.coerce.number().int().min(1).default(15),
+  ORDER_PREPARING_SECONDS: z.coerce.number().int().min(2).default(30),
+  ORDER_OUT_FOR_DELIVERY_SECONDS: z.coerce.number().int().min(3).default(90),
+  ORDER_DELIVERED_SECONDS: z.coerce.number().int().min(4).default(150),
 });
 
 export type AppEnv = Omit<z.infer<typeof envSchema>, 'TRUST_PROXY' | 'CORS_ORIGIN'> & {
@@ -108,6 +116,9 @@ export function parseEnv(raw: NodeJS.ProcessEnv): AppEnv {
   }
 
   const trustProxy = parseTrustProxy(result.data.TRUST_PROXY);
+  if (!(result.data.ORDER_ACCEPTED_SECONDS < result.data.ORDER_PREPARING_SECONDS && result.data.ORDER_PREPARING_SECONDS < result.data.ORDER_OUT_FOR_DELIVERY_SECONDS && result.data.ORDER_OUT_FOR_DELIVERY_SECONDS < result.data.ORDER_DELIVERED_SECONDS)) {
+    throw new Error('Order simulation offsets must increase: accepted < preparing < out for delivery < delivered.');
+  }
 
   const rawCors =
     result.data.CORS_ORIGIN !== undefined
