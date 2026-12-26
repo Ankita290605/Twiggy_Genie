@@ -43,9 +43,21 @@ export function updateConstraints(previous: ActiveConstraints, message: string):
     if (new RegExp(`\\b${escapeRegExp(cuisine)}\\b`, 'i').test(message)) { next.cuisine = cuisine; break; }
   }
   const excluded: string[] = [];
-  for (const alias of Object.keys(ALLERGEN_ALIASES)) {
-    const spaced = alias.replace(/_/g, '[ _-]?');
-    if (new RegExp(`\\b(?:no|without|avoid|allergic to|exclude)\\s+${spaced}\\b`, 'i').test(message)) excluded.push(alias);
+  const exclusions = /\b(allergic to|allergy to|no|without|avoid|exclude)\s+(.+?)(?=[.!?;]|\b(?:under|within|below|for|please|because|but|from|with|show|find|add|order|i want|no|without|avoid|exclude|allergic to|allergy to)\b|$)/gi;
+  for (const match of message.matchAll(exclusions)) {
+    const isAllergy = /allerg/i.test(match[1] ?? '');
+    const phrase = match[2] ?? '';
+    for (const part of phrase.split(/,|\b(?:and|or)\b/i)) {
+      const alias = part.trim().toLowerCase().replace(/[\s-]+/g, '_');
+      if (!alias) continue;
+      if (ALLERGEN_ALIASES[alias]) excluded.push(alias);
+      else if (isAllergy || !/^(?:thanks?|thank_you|more|problem|need|orders?|worries)$/.test(alias)) return { constraints: previous, changed: false, clarification: `I cannot verify ${part.trim()} against the catalogue ingredient data. Please check ingredients with the restaurant before ordering.` };
+    }
+  }
+  for (const match of message.matchAll(/\b([a-z][a-z_-]*)\s+allergy\b/gi)) {
+    const alias = (match[1] ?? '').toLowerCase().replace(/-/g, '_');
+    if (ALLERGEN_ALIASES[alias]) excluded.push(alias);
+    else return { constraints: previous, changed: false, clarification: `I cannot verify ${match[1]} against the catalogue allergen data. Please check ingredients with the restaurant before ordering.` };
   }
   if (excluded.length) next.allergens = normalizeAllergens([...next.allergens, ...excluded]);
   const changed = JSON.stringify(next) !== JSON.stringify(previous);

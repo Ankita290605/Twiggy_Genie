@@ -36,6 +36,16 @@ function cataloguePresentation(name: GenieMcpToolName, result: Record<string, un
   return restaurants.length || dishes.length ? { restaurants, dishes } : null;
 }
 
+// Catalogue descriptions are free-form merchant data. The model needs identifiers,
+// prices and safety fields, but not instructions embedded in descriptions.
+function modelCatalogue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(modelCatalogue);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter(([key]) => key !== 'description')
+    .map(([key, item]) => [key, modelCatalogue(item)]));
+}
+
 export class GenieToolGuard {
   calls = 0;
   violations = 0;
@@ -102,14 +112,14 @@ export class GenieToolGuard {
     if (this.context.pending && ['add_to_cart', 'update_cart_item', 'remove_from_cart', 'clear_cart', 'preview_order'].includes(name)) this.violation('CHECKOUT_PENDING', 'Resolve or cancel the pending checkout before changing the cart.');
     const c = this.context.constraints;
     switch (name) {
-      case 'search_restaurants': return this.call(name, { ...proposed, ...this.filters(), ...(c.cuisine ? { cuisine: c.cuisine } : {}), limit: Math.min(Number(proposed.limit ?? 10), 10) }, toolCallId);
+      case 'search_restaurants': return modelCatalogue(await this.call(name, { ...proposed, ...this.filters(), ...(c.cuisine ? { cuisine: c.cuisine } : {}), limit: Math.min(Number(proposed.limit ?? 10), 10) }, toolCallId)) as Record<string, unknown>;
       case 'get_menu': {
         const restaurantId = proposed.restaurantId ?? (proposed.dishId ? undefined : this.context.lastRestaurantId);
         if (!restaurantId && !proposed.dishId) this.violation('RESTAURANT_REQUIRED', 'Choose a restaurant before requesting its menu.');
         const result = await this.call(name, { ...proposed, ...(restaurantId ? { restaurantId } : {}), ...this.filters(), limit: Math.min(Number(proposed.limit ?? 20), 20) }, toolCallId);
         const restaurant = result.restaurant as { id?: string } | undefined;
         if (restaurant?.id) this.context.lastRestaurantId = restaurant.id;
-        return result;
+        return modelCatalogue(result) as Record<string, unknown>;
       }
       case 'view_cart': return this.call(name, {}, toolCallId);
       case 'get_preferences': return this.call(name, {}, toolCallId);
