@@ -5,7 +5,7 @@
   "description": "Twiggy Genie — AI-powered food ordering platform (monorepo)",
   "packageManager": "pnpm@10.34.10",
   "engines": {
-    "node": ">=20.11.0",
+    "node": ">=22.0.0 <23.0.0",
     "pnpm": ">=9.0.0"
   },
   "scripts": {

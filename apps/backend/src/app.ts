@@ -148,6 +148,11 @@ export function createApp(deps: AppDependencies): CreatedApp {
 
   app.use(express.json({ limit: '100kb' }));
   app.use(requestLogger);
+  // Private API responses must not be stored by an external frontend proxy.
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    next();
+  });
 
   app.get('/api/health', async (_req, res) => {
     const timestamp = new Date().toISOString();

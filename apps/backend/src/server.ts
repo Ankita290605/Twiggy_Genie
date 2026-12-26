@@ -21,7 +21,7 @@ async function bootstrap(): Promise<void> {
   const { app, authService, orderSimulator } = createApp({ env, prisma });
   await authService.warmUp();
 
-  const server = app.listen(env.PORT, () => {
+  const server = app.listen(env.PORT, '0.0.0.0', () => {
     logger.info('Twiggy Genie backend listening.', {
       port: env.PORT,
       environment: env.NODE_ENV,

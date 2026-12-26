@@ -80,4 +80,24 @@ describe('browser session transport (mocked persistence)', () => {
     expect(() => parseEnv({ ...process.env, NODE_ENV: 'development', WEB_SESSION_SAME_SITE: 'none' })).toThrow();
     expect(() => parseEnv({ ...process.env, NODE_ENV: 'production', CORS_ORIGIN: 'http://frontend.example', WEB_SESSION_SAME_SITE: 'none' })).toThrow();
   });
+
+  it('supports a secure same-origin production proxy without caching private API responses', async () => {
+    const origin = 'https://frontend.example';
+    const env = parseEnv({ ...process.env, NODE_ENV: 'production', CORS_ORIGIN: origin, WEB_SESSION_SAME_SITE: 'strict', TRUST_PROXY: '1' });
+    const { app } = createApp({ env, prisma: new InMemoryPrisma().client, checkDatabase: async () => undefined, enableRateLimiting: false });
+    const signup = await request(app).post('/api/auth/web/signup').set('Origin', origin).send({ name: 'Proxy User', email: 'proxy@example.com', password: 'StrongPassword123!' });
+    expect(signup.status).toBe(201);
+    const cookie = signup.headers['set-cookie']?.[0] ?? '';
+    expect(cookie).toContain('HttpOnly');
+    expect(cookie).toContain('Secure');
+    expect(cookie).toContain('SameSite=Strict');
+    expect(cookie).toContain('Path=/api');
+    expect(cookie).not.toContain('Domain=');
+    const session = cookie.split(';')[0]!;
+    const me = await request(app).get('/api/auth/me').set('Cookie', session);
+    expect(me.status).toBe(200);
+    expect(me.headers['cache-control']).toBe('private, no-store');
+    expect((await request(app).patch('/api/profile').set('Cookie', session).set('Origin', origin).send({ diet: 'jain' })).status).toBe(200);
+    expect((await request(app).patch('/api/profile').set('Cookie', session).set('Origin', 'https://evil.example').send({ diet: 'veg' })).status).toBe(403);
+  });
 });

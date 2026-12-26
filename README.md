@@ -2,7 +2,7 @@
 
 An AI-powered food ordering platform built for the India AI Open Round 2 AI Engineer (Build) challenge. The complete system will enable users to discover restaurants, manage carts, and place orders through natural-language conversations using the Model Context Protocol (MCP).
 
-> **Current Phase:** Phase 5 conversational frontend is implemented in the uncommitted working tree. The formal 25-intent evaluation remains future work.
+> **Current Phase:** Phases 1–7.1 are implemented. Render and Vercel services were manually deployed; Phase 7.2A corrects their production configuration in the working tree. The deployed frontend currently returns 404 for `/api/health` and direct `/login`; the supplied Render log shows a Prisma Client generation failure. Live end-to-end behavior still needs verification. The formal 25-intent evaluation remains future work.
 
 ## Feature Status
 
@@ -46,7 +46,7 @@ An AI-powered food ordering platform built for the India AI Open Round 2 AI Engi
 - Saved spice, cuisine, disliked-ingredient, and budget preferences through two new MCP tools; 13 MCP tools total
 - Phase 4 SQL migration `20261226000000_genie_agent` adds two tables and profile fields, with client-role privileges revoked
 
-### Implemented (Phase 5, uncommitted)
+### Implemented (Phase 5)
 
 - React 19, TypeScript, Vite, Tailwind CSS 4, React Router, TanStack Query, Lucide, Vitest, and Playwright in `apps/frontend`.
 - Responsive three-panel Genie workspace, tablet rail, mobile navigation/history/cart drawers, onboarding, profile, menu browsing, orders, and tracking.
@@ -61,7 +61,7 @@ An AI-powered food ordering platform built for the India AI Open Round 2 AI Engi
 
 ## Technology Stack
 
-- **Runtime:** Node.js LTS (`>=20.11.0`, verified on Node 22)
+- **Runtime:** Node.js 22 (`>=22 <23`, verified on Node 22; required by the installed AI SDK MCP client)
 - **Package Manager:** pnpm workspaces (`pnpm@10.34.10`)
 - **Framework:** Express 5
 - **Language:** TypeScript 5 (strict mode)
@@ -479,6 +479,10 @@ One bounded read-only probe completed `SELECT 1` through the runtime transaction
 
 One temporary evaluation account supplied a small live baseline: official SDK initialize 4.710 seconds, list tools 5.701 seconds, and read cart 1.910 seconds; REST restaurant discovery 9.511 seconds (17 Prisma query events), cart retrieval 2.087 seconds (13), cart add 11.032 seconds (26), and checkout preview 10.733 seconds (20). A separate corrected-client run took 12.198 seconds to initialize/discover and 5.933 seconds to read the cart. Those separate runs are not a controlled speed comparison. Summed Prisma query-event durations were 9.457, 3.256, 10.987, and 10.695 seconds for the four REST operations respectively; sums can exceed HTTP wall time when queries overlap, so application-only time was not isolated. No order was placed. Both evaluation accounts and their dependent cart/confirmation data were deleted. The final combined regression passed **114 backend + 10 frontend = 124 tests**, **0 failed**, with **3 isolated PostgreSQL tests skipped**; typecheck, lint and production build passed. No Gemini call, seed, schema change, deployment or timeout increase was made. Intermittent `P1001` and region-related latency remain deployment concerns.
 
+## Phase 7.2A deployment preparation
+
+The approved architecture uses Vercel Hobby for the Vite frontend at `https://twiggygenie-phi-six.vercel.app`, Render Free in Frankfurt for the existing Node backend at `https://twiggy-genie-r2w5.onrender.com`, and the existing Supabase project in Ireland. These services were manually deployed before this correction; their actual dashboard values remain unverified. Public probes returned 200 for the Vercel homepage, 404 for direct `/login` and `/api/health`, and no Render health response within 35 seconds. The supplied Render build log indicates TypeScript compiled before Prisma Client generation; backend `build` now generates the client first. [Deployment instructions and complete environment checklists](docs/DEPLOYMENT.md) give the exact target settings, safe migration order, and post-deployment checks. The frontend uses a Vercel same-origin `/api` route to the actual Render origin supplied as `BACKEND_URL`; React Router paths fall back to `index.html`. Browser API calls remain relative, keeping the existing Secure, HttpOnly, SameSite=Strict cookie design. The backend binds to Render's assigned port on `0.0.0.0`, uses Node 22, and marks API responses private/no-store. Genie keeps its authenticated MCP connection on same-process loopback; external MCP clients still use bearer authentication. A local frozen-lockfile workspace install and Prisma Client generation passed; read-only migration status found four applied migrations and an up-to-date schema. The compiled backend started with production settings and returned `200`/`database: connected` from `/api/health` with its simulator disabled for this smoke. Windows process termination did not demonstrate graceful signal handling. The frontend production bundle contained no localhost API endpoint or configured backend secret value. The final combined suite passed **115 backend + 10 frontend = 125 tests**, with zero failures and three isolated PostgreSQL tests skipped; typecheck, lint and build passed. No deployment, migration, seed or Gemini call was performed by this correction. Real proxy cookie, Origin, SSE and cold-start behavior remain deployment-dependent checks.
+
 ## Testing Notes
 
 ### MCP client connection
@@ -512,3 +516,4 @@ Unit and HTTP integration tests use an **in-memory Prisma double**. The three Po
 - **Codex (Phase 5 backend correction):** Measured matched REST operations and duration-only Prisma events, optimized cart summary reads and an atomic quantity upsert, replaced the simulator's fragile multi-call interactive transaction with a single atomic status/history statement, verified all four live status transitions and rollback/recovery, added visible-tab tracking reconciliation, and documented the blocked fresh browser check after Supabase `P1001`. No Gemini call, seed, commit, or push was made for this correction.
 - **Codex (Phase 6):** Inspected existing commerce, MCP, Genie and checkout guards; added fail-closed unknown-exclusion handling and compound allergen parsing; removed free-form catalogue descriptions from model-facing tool results; strengthened the medical-safety instruction; and added deterministic adversarial tests using the actual R023 injection text. Ran one bounded live attempt, recorded its pre-model MCP/Prisma failure, cleaned up the evaluation user, and completed the 123-pass combined regression and engineering checks. No commit or push was made.
 - **Codex (Phase 7.1):** Traced the MCP POST 400 to AI SDK protocol discovery ahead of legacy initialization, disabled that probe for the existing server, and added a focused AI SDK client regression test. Verified live official-SDK and Genie-client tool discovery/read, sampled pooler and commerce latency, recorded the unreproduced `P1001`, removed two temporary evaluation accounts and scripts, and ran the 124-pass regression plus engineering checks. No commit or push was made.
+- **Codex (Phase 7.2A):** Prepared the existing Render/Vercel deployment configuration, pinned the supported Node major, made Render port binding explicit, added same-origin API routing and a SPA fallback, protected private API responses from proxy caching, verified production cookie/Origin behavior, and documented dashboard settings, environment variables, migrations and remaining hosting checks. No deployment or remote database change was made.
