@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
+import { GenieMcpSession } from '../../src/modules/genie/genie.mcp-client.js';
 import { parseEnv } from '../../src/config/env.js';
 import { logger } from '../../src/config/logger.js';
 import { AppError } from '../../src/shared/errors/app-error.js';
@@ -46,6 +47,29 @@ afterEach(async () => {
 });
 
 describe('MCP Streamable HTTP protocol (official SDK client, mocked services)', () => {
+  it('initializes the Genie AI SDK client with the server-supported legacy protocol', async () => {
+    const h = await harness(); servers.push(h.server);
+    const token = h.tokenService.signAccessToken({ userId: firstId, accountType: 'eval' });
+    const fetcher = globalThis.fetch;
+    const statuses: number[] = [];
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const response = await fetcher(input, init);
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/mcp')) statuses.push(response.status);
+      return response;
+    });
+    let session: GenieMcpSession | undefined;
+    try {
+      session = await GenieMcpSession.open(`${h.base}/mcp`, token, 0);
+      expect(Object.keys(session.definitions)).toHaveLength(13);
+      expect(await session.call('view_cart')).toEqual(emptyCart);
+      expect(statuses.length).toBeGreaterThan(0);
+      expect(statuses).not.toContain(400);
+    } finally {
+      await session?.close();
+      fetched.mockRestore();
+    }
+  });
   it('logs a checkout database failure with operation, correlation ID, Prisma code and duration, without private details', async () => {
     const h = await harness(); servers.push(h.server);
     const client = await h.connect(firstId); clients.push(client);

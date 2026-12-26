@@ -24,7 +24,10 @@ export class GenieMcpSession {
   private constructor(private readonly client: MCPClient, readonly definitions: Awaited<ReturnType<MCPClient['tools']>>, private readonly readRetries: number) {}
 
   static async open(url: string, bearerToken: string, readRetries: number): Promise<GenieMcpSession> {
-    const client = await createMCPClient({ transport: { type: 'http', url, headers: { Authorization: `Bearer ${bearerToken}` }, redirect: 'error' }, maxRetries: 0 });
+    // This server uses the official SDK's 2025-11-25 stateless transport. The
+    // AI SDK's newer discovery probe sends 2026-07-28, which this server rejects
+    // with HTTP 400 before the client falls back to legacy initialization.
+    const client = await createMCPClient({ transport: { type: 'http', url, headers: { Authorization: `Bearer ${bearerToken}` }, redirect: 'error' }, protocolVersionDiscovery: false, maxRetries: 0 });
     try {
       const discovered = await client.listTools();
       const names = new Set(discovered.tools.map((tool) => tool.name));
