@@ -31,6 +31,9 @@ export const conversationContextSchema = z.object({
   lastRestaurantId: z.string().regex(/^R\d{3,}$/).nullable(),
   lastDishId: z.string().regex(/^D\d{4,}$/).nullable(),
   lastOrderId: z.string().uuid().nullable(),
+  recentDishes: z.array(z.object({ id: z.string().regex(/^D\d{4,}$/), name: z.string().min(1).max(120), restaurantId: z.string().regex(/^R\d{3,}$/), restaurantName: z.string().min(1).max(120) }).strict()).max(24).default([]),
+  presentedDishIds: z.array(z.string().regex(/^D\d{4,}$/)).max(12).default([]),
+  presentedOrderReliable: z.boolean().default(false),
 }).strict();
 
 export type ActiveConstraints = z.infer<typeof activeConstraintsSchema>;
@@ -39,5 +42,5 @@ export type ConversationContext = z.infer<typeof conversationContextSchema>;
 export type ChatInput = z.infer<typeof chatSchema>;
 
 export function initialConversationContext(): ConversationContext {
-  return { constraints: { diet: null, allergens: [], maxBudget: null, maxEtaMinutes: null, cuisine: null, spiceLevel: null }, pending: null, lastRestaurantId: null, lastDishId: null, lastOrderId: null };
+  return { constraints: { diet: null, allergens: [], maxBudget: null, maxEtaMinutes: null, cuisine: null, spiceLevel: null }, pending: null, lastRestaurantId: null, lastDishId: null, lastOrderId: null, recentDishes: [], presentedDishIds: [], presentedOrderReliable: false };
 }

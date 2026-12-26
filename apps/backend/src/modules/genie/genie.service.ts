@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { isStepCount, streamText, type ModelMessage, type ToolSet, type UIMessageStreamWriter } from 'ai';
 import type { AppEnv } from '../../config/env.js';
@@ -13,6 +14,7 @@ import type { ConversationContext } from './genie.schemas.js';
 import { buildGenieSystemPrompt } from './genie.system-prompt.js';
 import { GenieToolGuard, MODEL_TOOL_NAMES, type ModelToolName } from './genie.tools.js';
 import type { GenieEvent } from './genie.types.js';
+import { directCartAction, rememberPresentedDishes } from './genie.references.js';
 
 export interface GenieStreamSink {
   event: (event: GenieEvent) => void;
@@ -178,6 +180,20 @@ export class GenieService {
         return;
       }
 
+      const direct = directCartAction(context, message);
+      if (direct?.kind === 'clarify') {
+        await reply('Which dish do you mean? Please give its exact name and restaurant.');
+        return;
+      }
+      if (direct?.kind === 'add' || direct?.kind === 'update') {
+        const result = await guard.execute(direct.kind === 'add' ? 'add_to_cart' : 'update_cart_item', { dishId: direct.dishId, quantity: direct.quantity }, crypto.randomUUID());
+        const item = (result.items as Array<{ dishId?: string; name?: string; quantity?: number }> | undefined)?.find((entry) => entry.dishId === direct.dishId);
+        if (!item || typeof item.quantity !== 'number' || (direct.kind === 'add' ? item.quantity < 1 : item.quantity !== direct.quantity)) throw AppError.serviceUnavailable('Cart result could not be confirmed.', 'CART_RESULT_UNVERIFIED');
+        await this.conversations.saveContext(userId, conversationId, context);
+        await reply(direct.kind === 'add' ? `${item.name ?? 'The dish'} has been added to your cart.` : `Updated ${item.name ?? 'the dish'} to quantity ${direct.quantity}.`);
+        return;
+      }
+
       const profile = await this.profiles.getProfileByUserId(userId);
       const messages: ModelMessage[] = loaded.messages.flatMap((row) => {
         const content = row.content as { text?: unknown };
@@ -209,6 +225,7 @@ export class GenieService {
       sink.merge(result.toUIMessageStream({ sendReasoning: false }));
       const answer = (await result.text).trim();
       if (answer) {
+        rememberPresentedDishes(context, answer);
         await this.conversations.addMessage(userId, conversationId, 'assistant', { text: answer.slice(0, 10000) });
         replied = true;
       }

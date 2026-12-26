@@ -6,7 +6,7 @@ import { AppError } from '../../../shared/errors/app-error.js';
 
 export function registerRestaurantTools(server: McpServer, userId: string, restaurants: RestaurantService, menu: MenuService): void {
   server.registerTool('search_restaurants', {
-    description: 'Find orderable restaurants and compatible dish summaries. Stored diet and allergens always apply; use includeClosed only to inspect unavailable restaurants.',
+    description: 'Find orderable restaurants and compatible dish summaries. Use search for restaurant names or keywords; cuisine is only for cuisine categories. Reuse an existing restaurantId or dishId when already known. Stored diet and allergens always apply; use includeClosed only to inspect unavailable restaurants.',
     inputSchema: searchInput, outputSchema: searchOutput,
     annotations: { readOnlyHint: true },
   }, async (args) => executeTool(async () => {
@@ -15,7 +15,7 @@ export function registerRestaurantTools(server: McpServer, userId: string, resta
   }));
 
   server.registerTool('get_menu', {
-    description: 'Get compatible dishes for a restaurantId, or look up one dishId to validate its current price and ETA. Supply exactly one identifier. Closed menus can be viewed but cannot be ordered.',
+    description: 'Get compatible dishes for an authoritative restaurantId, or look up an authoritative dishId to validate its current price, availability and ETA. Reuse a known ID instead of searching by restaurant name again. Supply exactly one identifier. Closed menus can be viewed but cannot be ordered.',
     inputSchema: menuInput, outputSchema: menuOutput,
     annotations: { readOnlyHint: true },
   }, async ({ restaurantId, dishId, ...filters }) => executeTool(async () => {

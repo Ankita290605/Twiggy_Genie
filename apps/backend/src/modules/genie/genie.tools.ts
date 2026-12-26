@@ -3,6 +3,7 @@ import { AppError } from '../../shared/errors/app-error.js';
 import type { GenieMcpSession, GenieMcpToolName } from './genie.mcp-client.js';
 import type { ConversationContext } from './genie.schemas.js';
 import type { GenieEvent } from './genie.types.js';
+import { rememberToolReferences, resolveDishReference } from './genie.references.js';
 
 export const MODEL_TOOL_NAMES = [
   'search_restaurants', 'get_menu', 'add_to_cart', 'view_cart', 'preview_order', 'track_order',
@@ -23,7 +24,7 @@ export class GenieToolGuard {
   constructor(
     private readonly session: GenieMcpSession,
     private readonly context: ConversationContext,
-    userText: string,
+    private readonly userText: string,
     private readonly maxCalls: number,
     private readonly saveContext: () => Promise<void>,
     private readonly emit: (event: GenieEvent) => void,
@@ -50,6 +51,7 @@ export class GenieToolGuard {
     this.emit({ kind: 'tool_start', toolCallId, tool: name });
     try {
       const result = await this.session.call(name, args, this.signal);
+      rememberToolReferences(this.context, name, result);
       this.emit({ kind: 'tool_result', toolCallId, tool: name, data: { success: true, durationMs: Math.round((performance.now() - startedAt) * 100) / 100 } });
       return result;
     } catch (error) {
@@ -108,7 +110,9 @@ export class GenieToolGuard {
 
   private async add(proposed: Record<string, unknown>, toolCallId: string) {
     if (!this.addRequested) this.violation('USER_INTENT_REQUIRED', 'Ask the user before adding an item to the cart.');
-    const dishId = proposed.dishId;
+    const resolved = resolveDishReference(this.context, this.userText);
+    if (resolved.kind === 'ambiguous') this.violation('DISH_REFERENCE_AMBIGUOUS', 'Which dish do you mean? Please give its name and restaurant.');
+    const dishId = resolved.kind === 'dish' ? resolved.dishId : proposed.dishId;
     const quantity = Number(proposed.quantity ?? 1);
     if (typeof dishId !== 'string' || !/^D\d{4,}$/.test(dishId) || !Number.isInteger(quantity) || quantity < 1 || quantity > 99) this.violation('INVALID_CART_ITEM', 'Choose a valid dish and quantity.');
     const menu = await this.call('get_menu', { dishId, ...this.filters() });
@@ -136,6 +140,7 @@ export class GenieToolGuard {
     if (typeof dishId !== 'string' || !/^D\d{4,}$/.test(dishId) || !Number.isInteger(quantity) || quantity < 0 || quantity > 99) this.violation('INVALID_CART_ITEM', 'Choose a valid dish and quantity from 0 to 99.');
     if (quantity === 0 && !this.removeRequested) this.violation('USER_INTENT_REQUIRED', 'Ask the user before removing an item from the cart.');
     const cart = await this.call('view_cart');
+    if (/\b(?:it|that|this)\b/i.test(this.userText) && !/\b(?:dish|item)\s+\w+/i.test(this.userText) && (cart.items as unknown[] | undefined)?.length !== 1) this.violation('DISH_REFERENCE_AMBIGUOUS', 'Which cart item do you mean?');
     const item = (cart.items as Array<{ dishId: string; quantity: number; unitPrice: string }> | undefined)?.find((entry) => entry.dishId === dishId);
     if (!item) this.violation('CART_ITEM_NOT_FOUND', 'That dish is not in the cart.');
     const futureTotal = Number(cart.totalAmount) + (quantity - item.quantity) * Number(item.unitPrice);
