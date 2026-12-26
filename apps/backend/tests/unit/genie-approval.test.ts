@@ -28,7 +28,7 @@ function fixture(totalAmount = '500.00') {
   const close = vi.fn(async () => undefined);
   vi.spyOn(GenieMcpSession, 'open').mockResolvedValue({ call, close } as unknown as GenieMcpSession);
   const env = parseEnv({ ...process.env, GOOGLE_GENERATIVE_AI_API_KEY: 'test-only-key', GENIE_MODEL: 'gemini-3.5-flash-lite' });
-  const service = new GenieService(env, conversations as unknown as ConversationsService, {} as ProfileService);
+  const service = new GenieService(env, conversations as unknown as ConversationsService, {} as ProfileService, {} as never);
   const events: GenieEvent[] = [];
   const texts: string[] = [];
   const run = async (message: string, identity = userId) => service.chat(identity, conversationId, 'test-bearer', message, { event: (event) => events.push(event), text: (value) => texts.push(value), merge: () => undefined }, new AbortController().signal);

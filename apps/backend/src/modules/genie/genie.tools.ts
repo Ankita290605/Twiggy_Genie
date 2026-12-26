@@ -11,6 +11,31 @@ export const MODEL_TOOL_NAMES = [
 ] as const;
 export type ModelToolName = typeof MODEL_TOOL_NAMES[number];
 
+function cataloguePresentation(name: GenieMcpToolName, result: Record<string, unknown>): Record<string, unknown> | null {
+  if (name !== 'search_restaurants' && name !== 'get_menu') return null;
+  const restaurants: Array<Record<string, unknown>> = [];
+  const dishes: Array<Record<string, unknown>> = [];
+  const include = (value: unknown, items: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    const restaurant = value as Record<string, unknown>;
+    if (typeof restaurant.id !== 'string' || typeof restaurant.name !== 'string') return;
+    if (!restaurants.some((entry) => entry.id === restaurant.id) && restaurants.length < 6) restaurants.push({ id: restaurant.id, name: restaurant.name, city: restaurant.city, cuisine: restaurant.cuisine, rating: restaurant.rating, isOpen: restaurant.isOpen, orderable: restaurant.orderable });
+    if (!Array.isArray(items)) return;
+    for (const raw of items) {
+      if (dishes.length >= 12 || !raw || typeof raw !== 'object') break;
+      const dish = raw as Record<string, unknown>;
+      if (typeof dish.id !== 'string' || typeof dish.name !== 'string' || dish.restaurantId !== restaurant.id) continue;
+      const eta = dish.eta && typeof dish.eta === 'object' ? dish.eta as Record<string, unknown> : null;
+      dishes.push({ id: dish.id, restaurantId: restaurant.id, restaurantName: restaurant.name, name: dish.name, price: dish.price, vegType: dish.vegType, spiceLevel: dish.spiceLevel, allergens: dish.allergens, available: dish.available, estimatedDeliveryMinutes: eta?.estimatedDeliveryMinutes ?? null });
+    }
+  };
+  if (name === 'search_restaurants' && Array.isArray(result.items)) for (const row of result.items.slice(0, 6)) {
+    if (row && typeof row === 'object') include((row as Record<string, unknown>).restaurant, (row as Record<string, unknown>).matchingDishes);
+  }
+  if (name === 'get_menu') include(result.restaurant, result.items);
+  return restaurants.length || dishes.length ? { restaurants, dishes } : null;
+}
+
 export class GenieToolGuard {
   calls = 0;
   violations = 0;
@@ -22,7 +47,7 @@ export class GenieToolGuard {
   private readonly updateRequested: boolean;
 
   constructor(
-    private readonly session: GenieMcpSession,
+    private readonly session: Pick<GenieMcpSession, 'call'>,
     private readonly context: ConversationContext,
     private readonly userText: string,
     private readonly maxCalls: number,
@@ -53,6 +78,8 @@ export class GenieToolGuard {
       const result = await this.session.call(name, args, this.signal);
       rememberToolReferences(this.context, name, result);
       this.emit({ kind: 'tool_result', toolCallId, tool: name, data: { success: true, durationMs: Math.round((performance.now() - startedAt) * 100) / 100 } });
+      const catalogue = cataloguePresentation(name, result);
+      if (catalogue) this.emit({ kind: 'catalogue', toolCallId, tool: name, data: catalogue });
       return result;
     } catch (error) {
       const code = error instanceof AppError ? error.code : 'MCP_UNAVAILABLE';

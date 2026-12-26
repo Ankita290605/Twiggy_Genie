@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Prisma, type Cart, type Order, type PrismaClient } from '@prisma/client';
 import { AppError } from '../../shared/errors/app-error.js';
+import { publishOrderStatus } from './order-events.js';
 import { CartService, type Tx, withLockedCart } from '../cart/cart.service.js';
 import { getCommerceProfile } from '../commerce/safety.js';
 import type { PlaceOrderInput, PreviewInput } from './orders.schemas.js';
@@ -46,7 +47,7 @@ export class OrderService {
       const now = this.now();
       const requiresExtraConfirmation = new Prisma.Decimal(snapshot.totalAmount).gt(2000);
       const confirmation = await tx.orderConfirmation.create({ data: { userId, cartId: cart.id, cartVersion: cart.version, quotedTotal: new Prisma.Decimal(snapshot.totalAmount), snapshot: snapshot as unknown as Prisma.InputJsonValue, requiresExtraConfirmation, expiresAt: new Date(now.getTime() + 300000) } });
-      return { confirmationId: confirmation.id, expiresAt: confirmation.expiresAt.toISOString(), cartVersion: cart.version, restaurant: summary.restaurant, items: summary.items, totalAmount: summary.totalAmount, estimatedDeliveryMinutes: snapshot.etaMinutes, estimatedDeliveryAt: new Date(now.getTime() + snapshot.etaMinutes * 60000).toISOString(), requiresExtraConfirmation, defaultBudget: summary.defaultBudget };
+      return { confirmationId: confirmation.id, expiresAt: confirmation.expiresAt.toISOString(), cartVersion: cart.version, restaurant: summary.restaurant, items: summary.items, totalAmount: summary.totalAmount, deliveryAddress: snapshot.deliveryAddress, estimatedDeliveryMinutes: snapshot.etaMinutes, estimatedDeliveryAt: new Date(now.getTime() + snapshot.etaMinutes * 60000).toISOString(), requiresExtraConfirmation, defaultBudget: summary.defaultBudget };
     });
   }
 
@@ -84,6 +85,7 @@ export class OrderService {
       return { order: this.mapOrder(order) };
     });
     if ('challenge' in result) throw new AppError(409, 'EXTRA_CONFIRMATION_REQUIRED', 'A separate high-value approval is required.', { extraApprovalToken: result.challenge, confirmationId: input.confirmationId });
+    publishOrderStatus(result.order.id, result.order.status);
     return result;
   }
 
@@ -105,7 +107,7 @@ export class OrderService {
   }
 
   async cancel(userId: string, orderId: string, reason?: string) {
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM public.orders WHERE id = ${orderId}::uuid AND user_id = ${userId}::uuid FOR UPDATE`;
       if (!rows[0]) throw AppError.notFound('Order not found.', 'ORDER_NOT_FOUND');
       const current = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
@@ -119,6 +121,8 @@ export class OrderService {
       const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true, history: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } } });
       return this.mapOrder(order);
     });
+    publishOrderStatus(result.id, result.status);
+    return result;
   }
 
   private mapOrder(order: Order & { items?: Array<{ id: string; dishId: string; dishName: string; quantity: number; unitPrice: Prisma.Decimal; subtotal: Prisma.Decimal }>; history?: Array<{ previousStatus: string | null; newStatus: string; createdAt: Date }> }) {

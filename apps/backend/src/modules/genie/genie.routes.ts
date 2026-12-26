@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import { createUIMessageStream, pipeUIMessageStreamToResponse, type UIMessage } from 'ai';
 import { Router, type RequestHandler } from 'express';
-import { extractBearerToken } from '../../middleware/authenticate.js';
+import { extractRequestToken } from '../../middleware/authenticate.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AppError } from '../../shared/errors/app-error.js';
 import { ConversationsService } from './conversations.service.js';
 import { GenieService } from './genie.service.js';
-import { chatSchema, conversationIdSchema, createConversationSchema, listConversationsSchema } from './genie.schemas.js';
+import { chatSchema, conversationIdSchema, createConversationSchema, genieActionSchema, listConversationsSchema } from './genie.schemas.js';
 import type { GenieEvent } from './genie.types.js';
 
 export function createGenieRouter(conversations: ConversationsService, genie: GenieService, authenticate: RequestHandler, chatRateLimiter: RequestHandler): Router {
@@ -29,10 +29,16 @@ export function createGenieRouter(conversations: ConversationsService, genie: Ge
     await conversations.delete(req.auth!.userId, id);
     res.status(204).send();
   });
+  router.post('/conversations/:id/actions', chatRateLimiter, validateBody(genieActionSchema), async (req, res) => {
+    const id = conversationIdSchema.parse(req.params.id);
+    const bearer = extractRequestToken(req)?.token;
+    if (!bearer) throw AppError.unauthorized('Missing authenticated session.');
+    res.json(await genie.action(req.auth!.userId, id, bearer, genieActionSchema.parse(req.body)));
+  });
   router.post('/conversations/:id/chat', chatRateLimiter, validateBody(chatSchema), async (req, res) => {
     const id = conversationIdSchema.parse(req.params.id);
     const input = chatSchema.parse(req.body);
-    const bearer = extractBearerToken(req.headers.authorization);
+    const bearer = extractRequestToken(req)?.token;
     if (!bearer) throw AppError.unauthorized('Missing bearer token.');
     await conversations.get(req.auth!.userId, id);
     const disconnect = new AbortController();

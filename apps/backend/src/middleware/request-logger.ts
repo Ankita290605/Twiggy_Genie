@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { logger } from '../config/logger.js';
+import { safeRoute } from './safe-route.js';
 
 export function requestLogger(req: Request, res: Response, next: NextFunction): void {
   const startedAt = process.hrtime.bigint();
@@ -14,7 +15,7 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
     logger.info('http_request', {
       requestId,
       method: req.method,
-      path: req.path,
+      path: safeRoute(req),
       statusCode: res.statusCode,
       durationMs: Math.round(durationMs * 100) / 100,
     });

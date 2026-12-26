@@ -1,12 +1,17 @@
 # Dependencies
 node_modules/
+.playwright-browsers/
 .pnpm-store/
 
 # Build output
 dist/
 build/
 coverage/
+test-results/
+playwright-report/
+apps/frontend/screenshots/
 *.tsbuildinfo
+.phase5*
 
 # Environment variables (never commit real secrets)
 .env

@@ -5,6 +5,15 @@ export const conversationIdSchema = z.string().uuid();
 export const createConversationSchema = z.object({ title: z.string().trim().min(1).max(120).optional() }).strict();
 export const listConversationsSchema = z.object({ page: z.coerce.number().int().min(1).max(100).default(1), limit: z.coerce.number().int().min(1).max(20).default(20) }).strict();
 export const chatSchema = z.object({ message: z.string().trim().min(1).max(2000) }).strict();
+export const genieActionSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('add'), dishId: z.string().regex(/^D\d{4,}$/), quantity: z.number().int().min(1).max(99).default(1), replaceCart: z.boolean().default(false) }).strict(),
+  z.object({ type: z.literal('set_quantity'), dishId: z.string().regex(/^D\d{4,}$/), quantity: z.number().int().min(0).max(99) }).strict(),
+  z.object({ type: z.literal('remove'), dishId: z.string().regex(/^D\d{4,}$/) }).strict(),
+  z.object({ type: z.literal('clear') }).strict(),
+  z.object({ type: z.literal('preview') }).strict(),
+  z.object({ type: z.literal('cancel_checkout') }).strict(),
+]);
+export type GenieAction = z.infer<typeof genieActionSchema>;
 
 export const activeConstraintsSchema = z.object({
   diet: userDietSchema.nullable(),

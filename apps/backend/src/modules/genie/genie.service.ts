@@ -9,8 +9,10 @@ import { ConversationsService } from './conversations.service.js';
 import { decryptChallenge, encryptChallenge } from './genie.approval.js';
 import { parseApproval, parsePersistentPreference, updateConstraints } from './genie.constraints.js';
 import { GenieMcpSession } from './genie.mcp-client.js';
+import { GenieDirectSession } from './genie.direct-session.js';
+import type { McpServices } from '../mcp/mcp.server.js';
 import { estimateCost, type GenieMetrics } from './genie.metrics.js';
-import type { ConversationContext } from './genie.schemas.js';
+import type { ConversationContext, GenieAction } from './genie.schemas.js';
 import { buildGenieSystemPrompt } from './genie.system-prompt.js';
 import { GenieToolGuard, MODEL_TOOL_NAMES, type ModelToolName } from './genie.tools.js';
 import type { GenieEvent } from './genie.types.js';
@@ -42,7 +44,44 @@ export class GenieService {
     private readonly env: AppEnv,
     private readonly conversations: ConversationsService,
     private readonly profiles: ProfileService,
+    private readonly commerce: McpServices,
   ) {}
+
+  async action(userId: string, conversationId: string, _bearer: string, action: GenieAction): Promise<{ events: GenieEvent[] }> {
+    const started = performance.now();
+    const lease = await this.conversations.acquireUserLease(userId, this.env.GENIE_MAX_DURATION_MS);
+    const leaseMs = performance.now() - started;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.env.GENIE_MAX_DURATION_MS);
+    try {
+      const { context } = await this.conversations.load(userId, conversationId, 1);
+      const loadMs = performance.now() - started - leaseMs;
+      if (action.type === 'cancel_checkout') {
+        if (context.pending?.state === 'PLACING') throw AppError.conflict('Order outcome is still being checked.', 'ORDER_OUTCOME_UNCERTAIN');
+        context.pending = null;
+        await this.conversations.saveContext(userId, conversationId, context);
+        return { events: [] };
+      }
+      const session = new GenieDirectSession(userId, this.commerce);
+      const events: GenieEvent[] = [];
+      const intent = action.type === 'add' ? action.replaceCart ? 'replace my cart and add this dish' : 'add this dish'
+        : action.type === 'set_quantity' ? action.quantity === 0 ? 'remove this item' : 'change quantity' : action.type === 'preview' ? 'checkout now' : action.type === 'clear' ? 'clear my cart' : 'remove this item';
+      const guard = new GenieToolGuard(session, context, intent, this.env.GENIE_MAX_TOOL_CALLS, () => this.conversations.saveContext(userId, conversationId, context), (event) => events.push(event), controller.signal);
+      switch (action.type) {
+        case 'add': await guard.execute('add_to_cart', { dishId: action.dishId, quantity: action.quantity, replaceCart: action.replaceCart }, crypto.randomUUID()); break;
+        case 'set_quantity': await guard.execute(action.quantity === 0 ? 'remove_from_cart' : 'update_cart_item', { dishId: action.dishId, quantity: action.quantity }, crypto.randomUUID()); break;
+        case 'remove': await guard.execute('remove_from_cart', { dishId: action.dishId }, crypto.randomUUID()); break;
+        case 'clear': await guard.execute('clear_cart', {}, crypto.randomUUID()); break;
+        case 'preview': await guard.execute('preview_order', {}, crypto.randomUUID()); break;
+      }
+      await this.conversations.saveContext(userId, conversationId, context);
+      logger.info('Genie direct action timing', { action: action.type, leaseMs: Math.round(leaseMs), loadMs: Math.round(loadMs), commerceAndContextMs: Math.round(performance.now() - started - leaseMs - loadMs), totalMs: Math.round(performance.now() - started), toolDurationsMs: events.filter((event) => event.kind === 'tool_result').map((event) => ({ tool: event.tool, durationMs: event.data?.durationMs })) });
+      return { events };
+    } finally {
+      clearTimeout(timer);
+      await this.conversations.releaseUserLease(userId, lease).catch(() => undefined);
+    }
+  }
 
   async chat(userId: string, conversationId: string, bearer: string, message: string, sink: GenieStreamSink, disconnect: AbortSignal): Promise<void> {
     const started = Date.now();
@@ -62,10 +101,10 @@ export class GenieService {
     let session: GenieMcpSession | null = null;
     let guard: GenieToolGuard | null = null;
     let replied = false;
-    const toolHistory: Array<{ kind: string; tool: string; toolCallId: string; code?: string }> = [];
+    const toolHistory: Array<{ kind: string; tool: string; toolCallId: string; code?: string; durationMs?: number }> = [];
     const emit = (event: GenieEvent) => {
       if (firstEventAt === null) firstEventAt = Date.now();
-      if (['tool_start', 'tool_result', 'tool_failure'].includes(event.kind) && event.tool && event.toolCallId) toolHistory.push({ kind: event.kind, tool: event.tool, toolCallId: event.toolCallId, ...(event.code ? { code: event.code } : {}) });
+      if (['tool_start', 'tool_result', 'tool_failure'].includes(event.kind) && event.tool && event.toolCallId) toolHistory.push({ kind: event.kind, tool: event.tool, toolCallId: event.toolCallId, ...(event.code ? { code: event.code } : {}), ...(typeof event.data?.durationMs === 'number' ? { durationMs: event.data.durationMs } : {}) });
       sink.event(event);
     };
     const reply = async (value: string) => {

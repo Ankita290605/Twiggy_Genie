@@ -4,6 +4,7 @@ import { ZodError } from 'zod';
 import { logger } from '../config/logger.js';
 import { AppError } from '../shared/errors/app-error.js';
 import { sendError } from '../shared/utils/response.js';
+import { safeRoute } from './safe-route.js';
 
 function isMalformedJsonError(err: unknown): err is SyntaxError & { status?: number } {
   return (
@@ -41,7 +42,7 @@ export function errorHandler(
       logger.error('Non-operational application error', {
         requestId: req.requestId,
         code: err.code,
-        path: req.path,
+        path: safeRoute(req),
       });
     }
     sendError(res, err.statusCode, err.code, err.message, err.details);
@@ -84,7 +85,7 @@ export function errorHandler(
     logger.error('Database request error', {
       requestId: req.requestId,
       code: err.code,
-      path: req.path,
+      path: safeRoute(req),
     });
     sendError(res, 500, 'DATABASE_ERROR', 'A database error occurred.');
     return;
@@ -94,7 +95,7 @@ export function errorHandler(
     logger.error('Database initialization error', {
       requestId: req.requestId,
       errorCode: err.errorCode,
-      path: req.path,
+      path: safeRoute(req),
     });
     sendError(res, 503, 'DATABASE_UNAVAILABLE', 'Database is currently unavailable.');
     return;
@@ -103,12 +104,12 @@ export function errorHandler(
   logger.error('Unhandled request error', {
     requestId: req.requestId,
     method: req.method,
-    path: req.path,
+    path: safeRoute(req),
     errorName: err instanceof Error ? err.name : 'UnknownError',
   });
   sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected error occurred.');
 }
 
 export function notFoundHandler(req: Request, res: Response): void {
-  sendError(res, 404, 'NOT_FOUND', `Route ${req.method} ${req.path} not found.`);
+  sendError(res, 404, 'NOT_FOUND', 'Route not found.');
 }

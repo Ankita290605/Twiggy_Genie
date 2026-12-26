@@ -81,13 +81,13 @@ export function createApp(deps: AppDependencies): CreatedApp {
   const menuService = deps.menuService ?? new MenuService(prisma, etaService);
   const restaurantService = deps.restaurantService ?? new RestaurantService(prisma, menuService);
   const conversationsService = deps.conversationsService ?? new ConversationsService(prisma);
-  const genieService = deps.genieService ?? new GenieService(env, conversationsService, profileService);
+  const genieService = deps.genieService ?? new GenieService(env, conversationsService, profileService, { restaurants: restaurantService, menu: menuService, cart: cartService, orders: orderService, profiles: profileService });
   const orderSimulator = new OrderSimulator(prisma, schedule, env.ORDER_SIMULATOR_POLL_MS, env.ORDER_SIMULATOR_BATCH_SIZE);
 
   const checkDatabase = deps.checkDatabase ?? (() => verifyDatabaseConnection(prisma));
   const enableRateLimiting = deps.enableRateLimiting ?? true;
 
-  const authenticate = createAuthenticateMiddleware(tokenService);
+  const authenticate = createAuthenticateMiddleware(tokenService, env.corsOrigins, prisma);
 
   const trustProxyEnabled = env.trustProxy !== false;
 
@@ -167,7 +167,7 @@ export function createApp(deps: AppDependencies): CreatedApp {
     }
   });
 
-  app.use('/api/auth', createAuthRouter(authService, authenticate, authRateLimiter));
+  app.use('/api/auth', createAuthRouter(authService, authenticate, authRateLimiter, { allowedOrigins: env.corsOrigins, secureCookie: env.NODE_ENV === 'production', sameSite: env.WEB_SESSION_SAME_SITE, expiresIn: env.JWT_EXPIRES_IN }));
   app.use('/api/profile', createProfileRouter(profileService, authenticate));
   app.use('/api/eval', createEvalRouter(evalService, evalRateLimiter));
   app.use('/api/restaurants', createRestaurantRouter(restaurantService, menuService, authenticate));

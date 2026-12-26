@@ -25,7 +25,8 @@ async function harness() {
   const cart = { get: vi.fn(async () => emptyCart), add: vi.fn(async () => emptyCart), setQuantity: vi.fn(async () => emptyCart), remove: vi.fn(async () => emptyCart), clear: vi.fn(async () => emptyCart) };
   const orders = { preview: vi.fn(), place: vi.fn(), get: vi.fn(), cancel: vi.fn() };
   const profiles = { getPreferences: vi.fn(async () => ({ diet: 'veg', allergens: [], defaultBudget: null, preferredSpiceLevel: null, preferredCuisines: [], dislikedIngredients: [] })), updatePreferences: vi.fn(async () => ({ diet: 'veg', allergens: [], defaultBudget: null, preferredSpiceLevel: 2, preferredCuisines: [], dislikedIngredients: [] })) };
-  const { app, tokenService } = createApp({ env: parseEnv(process.env), prisma: {} as PrismaClient, restaurantService: restaurants as unknown as RestaurantService, menuService: menu as unknown as MenuService, cartService: cart as unknown as CartService, orderService: orders as unknown as OrderService, profileService: profiles as unknown as ProfileService, enableRateLimiting: false });
+  const prisma = { user: { findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id, accountType: 'eval' })) } } as unknown as PrismaClient;
+  const { app, tokenService } = createApp({ env: parseEnv(process.env), prisma, restaurantService: restaurants as unknown as RestaurantService, menuService: menu as unknown as MenuService, cartService: cart as unknown as CartService, orderService: orders as unknown as OrderService, profileService: profiles as unknown as ProfileService, enableRateLimiting: false });
   const server = await new Promise<Server>((resolve) => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   async function connect(userId: string) {

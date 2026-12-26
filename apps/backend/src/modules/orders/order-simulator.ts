@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import type { OrderStatus, PrismaClient } from '@prisma/client';
 import { logger } from '../../config/logger.js';
 import type { SimulationSchedule } from './orders.service.js';
+import { publishOrderStatus } from './order-events.js';
 
 export function nextTransition(status: OrderStatus, schedule: SimulationSchedule): { status: OrderStatus; offsetSeconds: number | null } | null {
   switch (status) {
@@ -38,21 +40,32 @@ export class OrderSimulator {
     if (this.running) return 0;
     this.running = true;
     try {
-      const due = await this.prisma.order.findMany({ where: { status: { in: ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY'] }, nextStatusAt: { lte: this.now() } }, orderBy: [{ nextStatusAt: 'asc' }, { id: 'asc' }], take: this.batchSize, select: { id: true } });
+      const due = await this.prisma.order.findMany({ where: { status: { in: ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY'] }, nextStatusAt: { lte: this.now() } }, orderBy: [{ nextStatusAt: 'asc' }, { id: 'asc' }], take: this.batchSize, select: { id: true, status: true, createdAt: true } });
       let advanced = 0;
       for (const candidate of due) {
-        const changed = await this.prisma.$transaction(async (tx) => {
-          const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM public.orders WHERE id = ${candidate.id}::uuid FOR UPDATE SKIP LOCKED`;
-          if (!locked[0]) return false;
-          const order = await tx.order.findUniqueOrThrow({ where: { id: candidate.id } });
-          if (!order.nextStatusAt || order.nextStatusAt > this.now()) return false;
-          const next = nextTransition(order.status, this.schedule);
-          if (!next) return false;
-          await tx.order.update({ where: { id: order.id }, data: { status: next.status, nextStatusAt: next.offsetSeconds === null ? null : new Date(order.createdAt.getTime() + next.offsetSeconds * 1000) } });
-          await tx.orderStatusHistory.create({ data: { orderId: order.id, previousStatus: order.status, newStatus: next.status } });
-          return true;
-        });
-        if (changed) advanced++;
+        const next = nextTransition(candidate.status, this.schedule);
+        if (!next) continue;
+        const nextAt = next.offsetSeconds === null ? null : new Date(candidate.createdAt.getTime() + next.offsetSeconds * 1000);
+        // One PostgreSQL statement locks, rechecks, updates, and records history atomically.
+        // A failed statement rolls back both writes; the next tick can safely retry.
+        const changed = await this.prisma.$queryRaw<Array<{ new_status: OrderStatus }>>`
+          WITH due AS (
+            SELECT id, status FROM public.orders
+            WHERE id = ${candidate.id}::uuid
+              AND status = ${candidate.status}::public."OrderStatus"
+              AND next_status_at <= ${this.now()}::timestamptz
+            FOR UPDATE SKIP LOCKED
+          ), updated AS (
+            UPDATE public.orders AS o
+            SET status = ${next.status}::public."OrderStatus", next_status_at = ${nextAt}::timestamptz, updated_at = NOW()
+            FROM due WHERE o.id = due.id
+            RETURNING o.id, due.status AS previous_status, o.status AS new_status
+          )
+          INSERT INTO public.order_status_history (id, order_id, previous_status, new_status)
+          SELECT ${crypto.randomUUID()}::uuid, id, previous_status, new_status FROM updated
+          RETURNING new_status
+        `;
+        if (changed[0]) { advanced++; publishOrderStatus(candidate.id, changed[0].new_status); }
       }
       return advanced;
     } finally { this.running = false; }

@@ -26,7 +26,7 @@ export class ConversationsService {
     const row = await this.prisma.conversation.findFirst({ where: { id, userId }, include: { messages: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 20 } } });
     if (!row) throw AppError.notFound('Conversation not found.', 'CONVERSATION_NOT_FOUND');
     const context = parseContext(row.context);
-    return { ...this.summary(row), pendingApproval: context.pending ? { state: context.pending.state, expiresAt: context.pending.expiresAt, totalAmount: context.pending.totalAmount } : null, messages: row.messages.reverse().map((message) => ({ id: message.id, role: message.role, content: message.content, createdAt: message.createdAt.toISOString() })) };
+    return { ...this.summary(row), constraints: context.constraints, pendingApproval: context.pending ? { state: context.pending.state, expiresAt: context.pending.expiresAt, totalAmount: context.pending.totalAmount } : null, messages: row.messages.reverse().map((message) => ({ id: message.id, role: message.role, content: message.content, createdAt: message.createdAt.toISOString() })) };
   }
 
   async load(userId: string, id: string, messageLimit: number) {

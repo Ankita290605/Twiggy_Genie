@@ -25,9 +25,16 @@ function harness() {
     cart: {
       findUniqueOrThrow: async () => { reads.cartAfterLock++; return cart; },
       findUnique: async () => cart ? { ...cart, restaurant: cart.restaurantId ? restaurants.get(cart.restaurantId) : null, items: [...items.values()].map((item) => ({ ...item, dish: dishes.get(item.dishId) })) } : null,
-      update: async ({ data }: { data: { restaurantId: string | null; version: { increment: number } } }) => { if (cart) { cart.restaurantId = data.restaurantId; cart.version += data.version.increment; } },
+      update: async ({ data }: { data: { restaurantId: string | null; version: { increment: number } } }) => { if (cart) { cart.restaurantId = data.restaurantId; cart.version += data.version.increment; } return tx.cart.findUnique(); },
     },
     cartItem: {
+      upsert: async ({ where, create, update }: { where: { cartId_dishId: { dishId: string } }; create: { cartId: string; dishId: string; quantity: number }; update: { quantity: { increment: number } } }) => {
+        const existing = items.get(where.cartId_dishId.dishId);
+        if (existing) { existing.quantity += update.quantity.increment; return existing; }
+        const created = { id: `${create.dishId}-item`, ...create };
+        items.set(create.dishId, created);
+        return created;
+      },
       findUnique: async ({ where }: { where: { cartId_dishId: { dishId: string } } }) => { const item = items.get(where.cartId_dishId.dishId); const dish = dishes.get(where.cartId_dishId.dishId); return item && dish ? { ...item, dish: { ...dish, restaurant: restaurants.get(dish.restaurantId) } } : null; },
       create: async ({ data }: { data: { cartId: string; dishId: string; quantity: number } }) => { items.set(data.dishId, { id: `${data.dishId}-item`, ...data }); },
       update: async ({ where, data }: { where: { id: string }; data: { quantity: number } }) => { const item = [...items.values()].find((value) => value.id === where.id); if (item) item.quantity = data.quantity; },

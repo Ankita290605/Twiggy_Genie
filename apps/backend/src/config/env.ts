@@ -83,6 +83,7 @@ const envSchema = z.object({
     .default('24h'),
   JWT_ISSUER: z.string().trim().min(1).default('twiggy-genie-api'),
   JWT_AUDIENCE: z.string().trim().min(1).default('twiggy-genie-clients'),
+  WEB_SESSION_SAME_SITE: z.enum(['strict', 'none']).default('strict'),
   CORS_ORIGIN: z.string().trim().optional(),
   BCRYPT_SALT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(900_000),
@@ -155,8 +156,8 @@ export function parseEnv(raw: NodeJS.ProcessEnv): AppEnv {
   for (const origin of corsOrigins) {
     try {
       const parsed = new URL(origin);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        throw new Error(`Invalid protocol for origin "${origin}".`);
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || origin !== parsed.origin) {
+        throw new Error(`Invalid origin "${origin}".`);
       }
     } catch {
       throw new Error(`Invalid CORS_ORIGIN entry "${origin}". Must be an http(s) origin URL.`);
@@ -180,6 +181,11 @@ export function parseEnv(raw: NodeJS.ProcessEnv): AppEnv {
         'CORS_ORIGIN must not contain only localhost origins in production.',
       );
     }
+    if (corsOrigins.some((origin) => !origin.startsWith('https://'))) {
+      throw new Error('Production CORS_ORIGIN entries must use HTTPS.');
+    }
+  } else if (result.data.WEB_SESSION_SAME_SITE === 'none') {
+    throw new Error('WEB_SESSION_SAME_SITE=none requires production HTTPS cookies.');
   }
 
   const { TRUST_PROXY: _trustProxyRaw, CORS_ORIGIN: _corsRaw, GENIE_MCP_URL: _mcpUrl, ...rest } = result.data;
