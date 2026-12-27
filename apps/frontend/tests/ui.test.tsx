@@ -26,6 +26,33 @@ beforeEach(() => {
 });
 
 describe('checkout and location UI', () => {
+  it('dismisses checkout with X or Escape without cancelling server approval', () => {
+    const setPreview = vi.fn();
+    const action = vi.fn();
+    vi.mocked(useWorkspace).mockReturnValue({ preview, previewStage: 'normal', setPreview, action, liveTurn: null, setCartOpen: vi.fn() } as unknown as ReturnType<typeof useWorkspace>);
+    const first = render(<CheckoutDialog />);
+    fireEvent.click(screen.getByRole('button', { name: 'Close Review your order' }));
+    expect(setPreview).toHaveBeenCalledWith(null);
+    expect(action).not.toHaveBeenCalled();
+    first.unmount();
+    render(<CheckoutDialog />);
+    fireEvent(screen.getByRole('dialog', { name: 'Review your order' }), new Event('cancel', { bubbles: true, cancelable: true }));
+    expect(setPreview).toHaveBeenCalledTimes(2);
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('cancels server approval only when the user explicitly chooses to edit the cart', async () => {
+    const setPreview = vi.fn();
+    const setCartOpen = vi.fn();
+    const action = vi.fn(async () => ({ events: [] }));
+    vi.mocked(useWorkspace).mockReturnValue({ preview, previewStage: 'normal', setPreview, action, liveTurn: null, setCartOpen } as unknown as ReturnType<typeof useWorkspace>);
+    render(<CheckoutDialog />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel checkout & edit cart' }));
+    await waitFor(() => expect(action).toHaveBeenCalledWith({ type: 'cancel_checkout' }));
+    expect(setPreview).toHaveBeenCalledWith(null);
+    expect(setCartOpen).toHaveBeenCalledWith(true);
+  });
+
   it('shows the exact overage for the active conversation without changing the persistent cart', async () => {
     vi.mocked(useWorkspace).mockReturnValue({ activeId: 'active-conversation', action: vi.fn(), actionBusy: false, setMenuId: vi.fn(), setCartOpen: vi.fn() } as unknown as ReturnType<typeof useWorkspace>);
     vi.mocked(api.cart).mockResolvedValue({ id: 'cart-1', version: 4, restaurant: { id: 'R001', name: 'Garden Table', city: 'Bengaluru', isOpen: true }, items: [{ dishId: 'D0001', name: 'Dosa', quantity: 9, unitPrice: '260.00', subtotal: '2340.00', issues: [] }], totalAmount: '2340.00', issues: [], eta: null, defaultBudget: '500.00' });
