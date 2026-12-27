@@ -2,6 +2,10 @@
 
 An AI-powered food ordering platform built for the India AI Open Round 2 AI Engineer (Build) challenge. Users can discover restaurants, manage carts, and place simulated orders through natural-language conversations using the Model Context Protocol (MCP).
 
+- **Live application:** https://twiggy-genie-lyart-xi.vercel.app
+- **Remote MCP endpoint:** https://twiggy-genie-r2w5.onrender.com/mcp
+- **Demo access:** [Create a disposable account and follow the walkthrough](docs/DEMO.md). Shared test credentials are not published.
+
 > **Submission status (27 December 2026):** The frontend and backend are deployed. The frozen 25-intent production evaluation completed with 15 passes; follow-ups and four additional original intents brought the result to **25 verified passes across 29 distinct original intents attempted** (36 total attempts). The combined unique success rate is **86.21%**, with zero verified constraint violations. See [consolidated evaluation](evaluation/CONSOLIDATED_REPORT.md) for the failures and limits. Historical phase notes below describe earlier checkpoints and should be read with their dates.
 
 ## Feature Status
@@ -74,6 +78,8 @@ An AI-powered food ordering platform built for the India AI Open Round 2 AI Engi
 - **Testing & Quality:** Vitest 3, Supertest 7, ESLint 9 (`typescript-eslint`)
 
 ## Repository Structure
+
+The current workspace contains `apps/backend` (Prisma schema and migrations, auth, commerce, MCP, Genie, and the evaluation runner), `apps/frontend` (React UI and Vercel routing), `evaluation` (preserved production results), and `docs` (deployment, demo, and submission instructions). The local `dataset` directory is Git-ignored. The tree below is the initial backend foundation and is retained as a historical layout snapshot.
 
 ```text
 Twiggy_Genie/
@@ -174,17 +180,23 @@ You can also point the seed script at a custom directory using the `DATASET_DIR`
      Copy-Item .env.example .env
      ```
 
-3. Generate a strong `JWT_SECRET` (at least 32 characters):
+3. Generate a strong `JWT_SECRET` (at least 32 characters) and place it in the ignored root `.env`:
 
    ```bash
    node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
    ```
 
-4. Generate the Prisma client:
+4. Fill `DATABASE_URL` with the Supabase transaction-pooler connection and `DIRECT_URL` with its direct/session connection in `.env`. Add `GOOGLE_GENERATIVE_AI_API_KEY` to use Genie chat. Keep `CORS_ORIGIN=http://localhost:5173` for local browser development. See [deployment configuration](docs/DEPLOYMENT.md) for production settings.
+
+5. Generate the Prisma client:
 
    ```bash
    pnpm db:generate
    ```
+
+6. For a **new empty database only**, apply migrations and seed the official local dataset with `pnpm db:migrate:deploy` and `pnpm db:seed`. Skip seeding an existing populated database.
+
+7. Run `pnpm dev` to start the backend on port 5000 and frontend on port 5173. Use `pnpm dev:backend` or `pnpm dev:frontend` to start either app independently.
 
 ## Supabase Configuration
 
@@ -255,13 +267,17 @@ pnpm db:seed            # Idempotently seed restaurants and dishes
 
 ```bash
 pnpm install
-pnpm dev                # Start backend in watch mode (tsx watch)
-pnpm start              # Start compiled backend (node dist/server.js)
-pnpm build              # Compile TypeScript to apps/backend/dist
-pnpm typecheck          # Run tsc --noEmit (strict mode)
-pnpm lint               # Run ESLint across backend src, prisma, and tests
-pnpm test               # Run Vitest test suite
+pnpm dev                # Start backend and frontend together
+pnpm dev:backend        # Start only the backend in watch mode
+pnpm dev:frontend       # Start only the Vite frontend
+pnpm start              # Start the compiled backend
+pnpm build              # Build both backend and frontend
+pnpm typecheck          # Typecheck both apps
+pnpm lint               # Lint both apps
+pnpm test               # Run backend and frontend Vitest suites
 pnpm test:unit          # Run unit tests only
+pnpm eval:test          # Run evaluation-only deterministic tests
+pnpm eval --limit 25    # Start a new, chargeable production evaluation
 pnpm db:generate        # Generate Prisma Client
 pnpm db:validate        # Validate Prisma schema
 pnpm db:migrate:dev     # Run Prisma migrate dev
@@ -503,7 +519,7 @@ Final targeted verification used a local authenticated MCP Streamable HTTP serve
 
 ### MCP client connection
 
-Start the backend with `pnpm dev`, obtain a JWT from `POST /api/eval/token` or normal login, then configure an MCP Streamable HTTP client (including MCP Inspector) with URL `http://localhost:5000/mcp` and header `Authorization: Bearer <token>`. Each POST authenticates independently. Stateless GET and DELETE return HTTP 405; no session ID or legacy SSE endpoint is used. A browser client must use an Origin listed in `CORS_ORIGIN`; CLI clients without an Origin header are accepted. Do not put real tokens in source files or logs.
+Start the backend with `pnpm dev:backend` (or both apps with `pnpm dev`), obtain a JWT from `POST /api/eval/token` or normal login, then configure an MCP Streamable HTTP client (including MCP Inspector) with URL `http://localhost:5000/mcp` and header `Authorization: Bearer <token>`. Each POST authenticates independently. Stateless GET and DELETE return HTTP 405; no session ID or legacy SSE endpoint is used. A browser client must use an Origin listed in `CORS_ORIGIN`; CLI clients without an Origin header are accepted. Do not put real tokens in source files or logs.
 
 The eight required tool names are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. Cart editing uses `update_cart_item`, `remove_from_cart`, and `clear_cart`. Phase 4 adds `get_preferences` and `update_preferences`, bringing the total to 13. `get_menu` also supports a single `dishId` lookup, and `track_order` supports a single `confirmationId` lookup for safe placement reconciliation. Inputs and outputs are exposed as tool schemas; success includes both `structuredContent` and JSON text. Tool business errors use `isError` and retain the existing domain code. Restaurant descriptions are omitted from MCP responses because the dataset may contain instruction-like text. Other catalogue fields remain untrusted data.
 
@@ -516,6 +532,8 @@ The Phase 1 audit passed 50 automated tests and 17 live API checks. The Phase 2 
 Unit and HTTP integration tests use an **in-memory Prisma double**. The three PostgreSQL integration tests in `apps/backend/tests/integration/postgres.test.ts` were **skipped** because no genuinely isolated test database was configured. The suite must only run against an independently verified isolated database; a different connection-string value alone does not prove isolation.
 
 ## AI Usage Log
+
+The project owner set requirements, configured the external services, supplied deployment evidence, reviewed phase results and approved commits. The assistants authored or verified the work listed below; the owner retained the decisions to proceed. Gemini is used by the product and production evaluation, with reported provider costs estimated rather than billed amounts. This log records known work and does not claim independent human code authorship.
 
 - **ChatGPT:** Used for requirement analysis, architecture planning, and initial repository setup guidance.
 - **Antigravity (AI Coding Assistant):** Used to implement Phase 1 foundation, Prisma schema and migration SQL, dataset loader and seed script, domain utilities, authentication/profile/eval modules, automated tests, and documentation.
