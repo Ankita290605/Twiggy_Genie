@@ -21,10 +21,28 @@ export function parseConversationDestination(message: string): { destination: De
 
 export function parseApproval(text: string): 'approve' | 'deny' | 'unclear' {
   const normalized = text.trim().toLowerCase().replace(/[.!]+$/, '').trim();
-  if (/^(no|no thanks|cancel|do not order|don't order|stop)$/.test(normalized)) return 'deny';
+  if (/^(no|no thanks|cancel|do not order|don't order|stop|(?:do not|don't|never)\s+(?:confirm|place|submit)(?:\s+(?:my|the|an))?\s+order)$/.test(normalized)) return 'deny';
   if (/\b(if|maybe|perhaps|unless|but|not|don't|later)\b/.test(normalized)) return 'unclear';
   if (/^(?:yes(?:,?\s+please)?|go ahead|please go ahead|place (?:the|my) order|please place (?:it|the order|my order)|order it|confirm(?: (?:the|my) order)?|i (?:approve|confirm)(?: (?:the|my) order)?|approve(?: (?:the|my) order)?|yes,?\s+(?:(?:please\s+)?(?:place|confirm) (?:it|the order|my order)|i (?:approve|confirm)(?: (?:the|my) order)?))$/.test(normalized)) return 'approve';
   return 'unclear';
+}
+
+/** Remove prohibited clauses only for intent routing; constraint extraction still sees the original text. */
+export function affirmativeRequest(text: string): string {
+  return text.replace(/\b(?:do not|don't|never|without)\b[\s\S]*?(?=[.;]|\b(?:but|instead|however)\b|$)/gi, ' ')
+    .replace(/\b(?:but|instead|however)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function explicitMenuRequest(text: string): { restaurantId: string; restaurantName: string | null; valid: boolean } | null {
+  if (!/\b(?:show|view|see|list|browse|what)\b/i.test(text) || !/\b(?:menu|restaurant\s+R\d+)\b/i.test(text)) return null;
+  const id = /\bR\d+\b/i.exec(text)?.[0]?.toUpperCase();
+  if (!id) return null;
+  const name = /\bmenu\s+(?:of|for)\s+([^,.]+?)(?=\s*,?\s*(?:restaurant\s+)?R\d+\b)/i.exec(text)?.[1]?.trim() ?? null;
+  return { restaurantId: id, restaurantName: name, valid: /^R\d{3,}$/.test(id) };
+}
+
+export function explicitCartReadRequest(text: string): boolean {
+  return /\b(?:show|view|see|inspect|what(?:'s| is))\b.{0,60}\b(?:my\s+|the\s+)?cart\b/i.test(text);
 }
 
 /** Compare approval references with the server preview, not with newly invented order facts. */
@@ -125,6 +143,7 @@ export function updateConstraints(previous: ActiveConstraints, message: string):
   for (const match of message.matchAll(exclusions)) {
     const isAllergy = /allerg/i.test(match[1] ?? '');
     const phrase = match[2] ?? '';
+    if (!isAllergy && /^(?:add(?:ing)?|plac(?:e|ing)|confirm(?:ing)?|chang(?:e|ing)|modify(?:ing)?|remov(?:e|ing)|order(?:ing)?|cart\b)/i.test(phrase.trim())) continue;
     for (const part of phrase.split(/,|\b(?:and|or)\b/i)) {
       const alias = part.trim().toLowerCase().replace(/[\s-]+/g, '_');
       if (!alias) continue;

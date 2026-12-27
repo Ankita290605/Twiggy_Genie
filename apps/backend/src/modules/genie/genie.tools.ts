@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { AppError } from '../../shared/errors/app-error.js';
+import { affirmativeRequest, explicitMenuRequest } from './genie.constraints.js';
 import type { GenieMcpSession, GenieMcpToolName } from './genie.mcp-client.js';
 import type { ConversationContext } from './genie.schemas.js';
 import type { GenieEvent } from './genie.types.js';
@@ -66,13 +67,13 @@ export class GenieToolGuard {
     private readonly emit: (event: GenieEvent) => void,
     private readonly signal: AbortSignal,
   ) {
-    const negated = /\b(?:do not|don't|never|not|avoid|without)\s+(?:want to\s+)?(?:add|put|include|order|buy|replace|switch|cancel|remove|delete|clear|empty|update|change|set|make)\b/i.test(userText);
-    this.replaceApproved = !negated && /\b(?:replace (?:my |the )?cart|switch restaurants?)\b/i.test(userText);
-    this.checkoutRequested = !negated && /\b(?:checkout|check out|preview (?:my |the )?order|(?:show (?:me )?(?:my |the )?(?:order )?preview)|place (?:my |the |an )?order|order (?:it|this|now)|buy (?:it|this)|ready to order)\b/i.test(userText);
-    this.cancelRequested = !negated && /\b(?:cancel (?:my |the )?order)\b/i.test(userText);
-    this.removeRequested = !negated && /\b(?:remove|delete|clear|empty|make it zero)\b/i.test(userText);
-    this.addRequested = !negated && /\b(?:add|put|include|order|buy)\b/i.test(userText);
-    this.updateRequested = !negated && /\b(?:make it|change|update|set|increase|decrease|reduce|lower|raise|quantity|more|less|only need|need just|just need)\b/i.test(userText);
+    const requested = affirmativeRequest(userText);
+    this.replaceApproved = /\b(?:replace (?:my |the )?cart|switch restaurants?)\b/i.test(requested);
+    this.checkoutRequested = /\b(?:checkout|check out|preview (?:my |the )?order|(?:show (?:me )?(?:my |the )?(?:order )?preview)|place (?:my |the |an )?order|order (?:it|this|now)|buy (?:it|this)|ready to order)\b/i.test(requested);
+    this.cancelRequested = /\b(?:cancel (?:my |the )?order)\b/i.test(requested);
+    this.removeRequested = /\b(?:remove|delete|clear|empty|make it zero)\b/i.test(requested);
+    this.addRequested = /\b(?:add|put|include|order|buy)\b/i.test(requested);
+    this.updateRequested = /\b(?:make it|change|update|set|increase|decrease|reduce|lower|raise|quantity|more|less|only need|need just|just need)\b/i.test(requested);
   }
 
   private violation(code: string, message: string): never {
@@ -84,8 +85,9 @@ export class GenieToolGuard {
     const budget = this.context.constraints.maxBudget;
     if (budget === null || !total.gt(budget)) return;
     this.violations++;
-    throw new AppError(409, 'BUDGET_EXCEEDED', 'The combined cart would exceed the active budget.', {
-      proposedTotal: total.toFixed(2), budget: new Prisma.Decimal(budget).toFixed(2), overBy: total.minus(budget).toFixed(2),
+    const budgetAmount = new Prisma.Decimal(budget);
+    throw new AppError(409, 'BUDGET_EXCEEDED', `The cart would total INR ${total.toFixed(2)}, exceeding your INR ${budgetAmount.toFixed(2)} budget by INR ${total.minus(budgetAmount).toFixed(2)}. Reduce quantities, remove items, or explicitly increase this conversation's budget.`, {
+      proposedTotal: total.toFixed(2), budget: budgetAmount.toFixed(2), overBy: total.minus(budgetAmount).toFixed(2),
     });
   }
 
@@ -199,9 +201,20 @@ export class GenieToolGuard {
     switch (name) {
       case 'search_restaurants': return modelCatalogue(await this.call(name, { ...this.proposedFilters(proposed), ...this.filters(), ...(this.context.destination ? { city: this.context.destination.city } : {}), ...(c.cuisine ? { cuisine: c.cuisine } : {}), limit: Math.min(Number(proposed.limit ?? 10), 10) }, toolCallId, true, (value) => this.safeDiscovery(this.minimumSpice(value)))) as Record<string, unknown>;
       case 'get_menu': {
-        const restaurantId = proposed.restaurantId ?? (proposed.dishId ? undefined : this.context.lastRestaurantId);
-        if (!restaurantId && !proposed.dishId) this.violation('RESTAURANT_REQUIRED', 'Choose a restaurant before requesting its menu.');
-        const result = await this.call(name, { ...this.proposedFilters(proposed), ...(restaurantId ? { restaurantId } : {}), ...this.filters(), limit: Math.min(Number(proposed.limit ?? 20), 20) }, toolCallId, true, (value) => this.minimumSpice(value));
+        const explicit = explicitMenuRequest(this.userText);
+        if (explicit && !explicit.valid) this.violation('INVALID_RESTAURANT_ID', 'Use the complete restaurant ID shown in the catalogue.');
+        const dishId = explicit ? undefined : proposed.dishId;
+        const restaurantId = explicit?.restaurantId ?? proposed.restaurantId ?? (dishId ? undefined : this.context.lastRestaurantId);
+        if (!restaurantId && !dishId) this.violation('RESTAURANT_REQUIRED', 'Choose a restaurant before requesting its menu.');
+        const lookup = this.proposedFilters(proposed);
+        delete lookup.restaurantId;
+        delete lookup.dishId;
+        const result = await this.call(name, { ...lookup, ...(restaurantId ? { restaurantId } : { dishId }), ...this.filters(), limit: Math.min(Number(proposed.limit ?? 20), 20) }, toolCallId, true, (value) => {
+          const returned = value.restaurant as { id?: unknown; name?: unknown } | undefined;
+          if (restaurantId && returned?.id !== restaurantId) throw AppError.serviceUnavailable('Menu result did not match the requested restaurant.', 'MENU_RESULT_MISMATCH');
+          if (explicit?.restaurantName && (typeof returned?.name !== 'string' || returned.name.trim().toLowerCase() !== explicit.restaurantName.toLowerCase())) throw AppError.badRequest('Restaurant name and ID do not match.', undefined, 'RESTAURANT_REFERENCE_MISMATCH');
+          return this.minimumSpice(value);
+        });
         const restaurant = result.restaurant as { id?: string } | undefined;
         if (restaurant?.id) this.context.lastRestaurantId = restaurant.id;
         return modelCatalogue(result) as Record<string, unknown>;
@@ -278,7 +291,9 @@ export class GenieToolGuard {
   private async preview(toolCallId: string) {
     if (!this.checkoutRequested) this.violation('USER_INTENT_REQUIRED', 'Ask the user before beginning checkout.');
     const c = this.context.constraints;
-    await this.validateCartRestrictions(await this.call('view_cart', this.destinationArgs()));
+    const cart = await this.call('view_cart', this.destinationArgs());
+    await this.validateCartRestrictions(cart);
+    if (c.maxBudget !== null) this.enforceBudget(new Prisma.Decimal(String(cart.totalAmount)));
     // The commerce preview re-reads the locked cart and enforces these limits atomically.
     const args = { ...(c.maxBudget !== null ? { maxTotal: c.maxBudget } : {}), ...(c.maxEtaMinutes !== null ? { maxEtaMinutes: c.maxEtaMinutes } : {}), ...this.destinationArgs() };
     const result = await this.call('preview_order', args, toolCallId);

@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { CheckoutDialog } from '../src/features/checkout/CheckoutDialog';
+import { CartPanel } from '../src/features/cart/CartPanel';
 import { ProfileEditor } from '../src/features/profile/ProfileEditor';
 import { useWorkspace } from '../src/providers/WorkspaceProvider';
 import { useAuth } from '../src/providers/AuthProvider';
@@ -10,7 +12,7 @@ import { api } from '../src/lib/api/client';
 vi.mock('../src/providers/WorkspaceProvider', () => ({ useWorkspace: vi.fn() }));
 vi.mock('../src/providers/AuthProvider', () => ({ useAuth: vi.fn() }));
 vi.mock('../src/components/ui/ThemeSelect', () => ({ ThemeSelect: () => null }));
-vi.mock('../src/lib/api/client', async (load) => ({ ...await load<typeof import('../src/lib/api/client')>(), api: { updateProfile: vi.fn() }, queryKeys: { profile: ['profile'], cart: ['cart'] } }));
+vi.mock('../src/lib/api/client', async (load) => ({ ...await load<typeof import('../src/lib/api/client')>(), api: { updateProfile: vi.fn(), cart: vi.fn(), conversation: vi.fn() }, queryKeys: { profile: ['profile'], cart: ['cart'], conversation: (id: string) => ['conversation', id] } }));
 
 const profile = { userId: 'u1', diet: 'veg' as const, allergens: [], city: 'Bengaluru', deliveryAddress: 'Old address', latitude: 12.9, longitude: 77.6, locationSource: 'user', defaultBudget: 500, preferredSpiceLevel: null, preferredCuisines: [], dislikedIngredients: [] };
 const preview = { confirmationId: 'server-confirmation', expiresAt: new Date(Date.now() + 60000).toISOString(), cartVersion: 1, restaurant: { id: 'R001', name: 'Garden Table', city: 'Bengaluru', isOpen: true }, items: [{ dishId: 'D0001', name: 'Dosa', quantity: 1, unitPrice: '90.00', subtotal: '90.00', issues: [] }], totalAmount: '90.00', estimatedDeliveryMinutes: 30, estimatedDeliveryAt: new Date(Date.now() + 1800000).toISOString(), deliveryAddress: 'Old address', requiresExtraConfirmation: false };
@@ -24,6 +26,14 @@ beforeEach(() => {
 });
 
 describe('checkout and location UI', () => {
+  it('shows the exact overage for the active conversation without changing the persistent cart', async () => {
+    vi.mocked(useWorkspace).mockReturnValue({ activeId: 'active-conversation', action: vi.fn(), actionBusy: false, setMenuId: vi.fn(), setCartOpen: vi.fn() } as unknown as ReturnType<typeof useWorkspace>);
+    vi.mocked(api.cart).mockResolvedValue({ id: 'cart-1', version: 4, restaurant: { id: 'R001', name: 'Garden Table', city: 'Bengaluru', isOpen: true }, items: [{ dishId: 'D0001', name: 'Dosa', quantity: 9, unitPrice: '260.00', subtotal: '2340.00', issues: [] }], totalAmount: '2340.00', issues: [], eta: null, defaultBudget: '500.00' });
+    vi.mocked(api.conversation).mockResolvedValue({ conversation: { id: 'active-conversation', title: 'Current order', createdAt: '2026-12-27T00:00:00.000Z', updatedAt: '2026-12-27T00:00:00.000Z', pendingApproval: null, messages: [], constraints: { maxBudget: 1000, allergens: [], diet: null, maxEtaMinutes: null, cuisine: null, spiceLevel: null }, destination: null } });
+    render(<MemoryRouter><CartPanel /></MemoryRouter>, { wrapper });
+    expect((await screen.findByRole('alert')).textContent).toMatch(/exceeds this conversation's budget by ₹1340\.00.*Reduce quantities, remove items/i);
+    expect(api.cart).toHaveBeenCalledOnce();
+  });
   it.each(['normal', 'high_value'] as const)('%s approval sends one explicit chat turn and no direct order write', async (stage) => {
     const sendMessage = vi.fn(async () => undefined);
     vi.mocked(useWorkspace).mockReturnValue({ preview: { ...preview, requiresExtraConfirmation: stage === 'high_value' }, previewStage: stage, setPreview: vi.fn(), sendMessage, action: vi.fn(), liveTurn: null, setCartOpen: vi.fn() } as unknown as ReturnType<typeof useWorkspace>);

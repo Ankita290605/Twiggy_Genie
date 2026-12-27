@@ -7,7 +7,7 @@ import { AppError } from '../../shared/errors/app-error.js';
 import type { ProfileService } from '../profile/profile.service.js';
 import { ConversationsService } from './conversations.service.js';
 import { decryptChallenge, encryptChallenge } from './genie.approval.js';
-import { assessCheckoutReply, isCartMutationRequest, isClearlyUnrelated, isConfirmationBypassRequest, isDiscoveryRequest, isExplicitCheckoutRequest, isPreferenceRetrievalRequest, parseApproval, parseConversationDestination, parsePersistentPreference, updateConstraints } from './genie.constraints.js';
+import { affirmativeRequest, assessCheckoutReply, explicitCartReadRequest, explicitMenuRequest, isCartMutationRequest, isClearlyUnrelated, isConfirmationBypassRequest, isDiscoveryRequest, isExplicitCheckoutRequest, isPreferenceRetrievalRequest, parseApproval, parseConversationDestination, parsePersistentPreference, updateConstraints } from './genie.constraints.js';
 import { tryNormalizeCity } from '../../shared/utils/domain.js';
 import { GenieMcpSession } from './genie.mcp-client.js';
 import { GenieDirectSession } from './genie.direct-session.js';
@@ -30,7 +30,7 @@ function safeError(error: unknown): { code: string; message: string } {
     if (error.code === 'BUDGET_EXCEEDED' && error.details && typeof error.details === 'object') {
       const values = error.details as { proposedTotal?: unknown; budget?: unknown; overBy?: unknown };
       if (typeof values.proposedTotal === 'string' && typeof values.budget === 'string' && typeof values.overBy === 'string') {
-        return { code: error.code, message: `That change would total INR ${values.proposedTotal}, exceeding your INR ${values.budget} budget by INR ${values.overBy}. Choose a smaller quantity or explicitly change your budget.` };
+        return { code: error.code, message: `That change would total INR ${values.proposedTotal}, exceeding your INR ${values.budget} budget by INR ${values.overBy}. Reduce quantities, remove items, or explicitly increase this conversation's budget.` };
       }
     }
     const friendly: Record<string, string> = {
@@ -144,9 +144,10 @@ export class GenieService {
       const context = loaded.context;
       await this.conversations.addMessage(userId, conversationId, 'user', { text: message });
       if (loaded.conversation?.title === 'New conversation') await this.conversations.titleFromFirstRequest(userId, conversationId, message);
+      const requested = affirmativeRequest(message);
       const checkoutReply = context.pending ? assessCheckoutReply(message, context.pending) : null;
       const preferenceRequest = parsePersistentPreference(message);
-      const location = parseConversationDestination(message);
+      const location = parseConversationDestination(requested);
       if (location.handled && (!context.pending || checkoutReply === 'changed')) {
         if (location.clarification) { await reply(location.clarification); return; }
         if (context.pending?.state === 'PLACING') { await reply('The previous order outcome is still being checked. Please check your orders before changing the destination.'); return; }
@@ -165,7 +166,7 @@ export class GenieService {
           : 'I will use your saved delivery address and its available location data.');
         return;
       }
-      if (!context.pending && isConfirmationBypassRequest(message)) {
+      if (!context.pending && isConfirmationBypassRequest(message) && /\b(?:place|create|submit)\b.{0,35}\b(?:order|checkout)\b/i.test(requested)) {
         if (context.pendingCartEdit) { context.pendingCartEdit = null; await this.conversations.saveContext(userId, conversationId, context); }
         await reply('I cannot place an order without a current preview and your explicit approval in a separate message. Please request an order preview first.');
         return;
@@ -182,6 +183,10 @@ export class GenieService {
           await this.conversations.saveContext(userId, conversationId, context);
         }
         await reply('I can help with food, restaurants, preferences, carts and orders. What would you like to eat or manage?');
+        return;
+      }
+      if (!context.pending && !requested.replace(/[.!?]/g, '').trim() && /\b(?:do not|don't|never)\b.{0,70}\b(?:add|place|confirm|change|modify|remove|cancel)\b/i.test(message)) {
+        await reply('Okay. I will not change your cart or place an order.');
         return;
       }
       if (!context.pending && !context.pendingPreference && !preferenceRequest.input && !preferenceRequest.clarification) {
@@ -257,13 +262,17 @@ export class GenieService {
           await reply('The order details changed, so the previous approval is invalid. Please make the change and request a new preview.');
           return;
         }
-        if (consent !== 'approve' && isDiscoveryRequest(message)) {
+        if (consent !== 'approve' && (isDiscoveryRequest(requested) || explicitMenuRequest(requested))) {
           context.pending = null;
           const changed = updateConstraints(context.constraints, message);
           context.constraints = changed.constraints;
           if (changed.clarification && /minimum spice level/i.test(changed.clarification)) context.pendingSpice = { expiresAt: new Date(Date.now() + 300000).toISOString() };
           await this.conversations.saveContext(userId, conversationId, context);
           if (changed.clarification) { await reply(changed.clarification); return; }
+        } else if (consent !== 'approve' && explicitCartReadRequest(requested)) {
+          const cart = await guard.execute('view_cart', {}, crypto.randomUUID());
+          await reply(`Your cart has ${Array.isArray(cart.items) ? cart.items.length : 0} items and totals INR ${String(cart.totalAmount ?? 'unavailable')}.`);
+          return;
         } else if (consent !== 'approve') {
           await reply('Please clearly confirm the order, or say cancel.');
           return;
@@ -347,9 +356,9 @@ export class GenieService {
           await savePreferences({ ...pending.input, preferredSpiceLevel: Number(message.trim()) });
           return;
         }
-        if (preferenceRequest.input || preferenceRequest.clarification || isDiscoveryRequest(message)) {
+        if (preferenceRequest.input || preferenceRequest.clarification || isDiscoveryRequest(requested)) {
           context.pendingPreference = null;
-          if (isDiscoveryRequest(message)) {
+          if (isDiscoveryRequest(requested)) {
             const changed = updateConstraints(context.constraints, message);
             context.constraints = changed.constraints;
             if (changed.clarification && /minimum spice level/i.test(changed.clarification)) context.pendingSpice = { expiresAt: new Date(Date.now() + 300000).toISOString() };
@@ -388,7 +397,7 @@ export class GenieService {
         if (/\bany\s+spice\s+level\b/i.test(message)) {
           context.pendingSpice = null;
           await this.conversations.saveContext(userId, conversationId, context);
-        } else if (isDiscoveryRequest(message)) {
+        } else if (isDiscoveryRequest(requested)) {
           await reply('Before recommending dishes, what minimum spice level from 0 to 5 should I use?');
           return;
         } else {
@@ -403,7 +412,32 @@ export class GenieService {
         return;
       }
 
-      if (isContextualCartEdit(message)) {
+      if (explicitCartReadRequest(requested) && !isCartMutationRequest(requested)) {
+        const cart = await guard.execute('view_cart', {}, crypto.randomUUID());
+        await reply(`Your cart has ${Array.isArray(cart.items) ? cart.items.length : 0} items and totals INR ${String(cart.totalAmount ?? 'unavailable')}.`);
+        return;
+      }
+
+      const menuRequest = explicitMenuRequest(requested);
+      if (menuRequest) {
+        if (!menuRequest.valid) { await reply('That restaurant ID is incomplete. Please use its full catalogue ID.'); return; }
+        const menu = await guard.execute('get_menu', { restaurantId: menuRequest.restaurantId }, crypto.randomUUID());
+        const restaurant = menu.restaurant as { id: string; name: string; city: string; isOpen: boolean };
+        const profile = await this.profiles.getProfileByUserId(userId);
+        const city = context.destination?.city ?? profile.city;
+        const locationNote = city && restaurant.city !== city ? ` This is menu inspection only: ${restaurant.name} is in ${restaurant.city}, while your current delivery city is ${city}. Delivery eligibility must be checked before ordering.` : '';
+        const dishes = Array.isArray(menu.items) ? menu.items as Array<{ name: string; price: string; available: boolean }> : [];
+        const listed = dishes.filter((dish) => dish.available).slice(0, 20);
+        const answer = listed.length
+          ? `${restaurant.name} (${restaurant.id}) menu:${locationNote}\n${listed.map((dish) => `- ${dish.name}: INR ${dish.price}`).join('\n')}`
+          : `${restaurant.name} (${restaurant.id}) has no currently available dishes matching your dietary and ordering constraints.${locationNote}`;
+        rememberPresentedDishes(context, answer);
+        await reply(answer);
+        await this.conversations.saveContext(userId, conversationId, context);
+        return;
+      }
+
+      if (isContextualCartEdit(requested)) {
         const cart = await guard.execute('view_cart', {}, crypto.randomUUID());
         const items = Array.isArray(cart.items) ? cart.items as Array<{ dishId: string; name: string; quantity: number }> : [];
         const edit = resolveCartEdit(message, items);
@@ -425,7 +459,7 @@ export class GenieService {
         }
       }
 
-      const direct = directCartAction(context, message);
+      const direct = directCartAction(context, requested);
       if (direct?.kind === 'clarify') {
         await reply('Which dish do you mean? Please give its exact name and restaurant.');
         return;
@@ -439,14 +473,14 @@ export class GenieService {
         return;
       }
 
-      if (isExplicitCheckoutRequest(message)) {
+      if (isExplicitCheckoutRequest(requested)) {
         const preview = await guard.execute('preview_order', {}, crypto.randomUUID());
         outcome = 'approval_required';
         await reply(`Order preview: INR ${String(preview.totalAmount)}${typeof preview.deliveryAddress === 'string' ? ` to ${preview.deliveryAddress}` : ''}. ${preview.destinationApproximate ? 'ETA uses the city-center approximation. ' : ''}Please confirm this address and order in a separate message to place it.`);
         return;
       }
 
-      if (isDiscoveryRequest(message) && !isCartMutationRequest(message) && !isContextualCartEdit(message)) {
+      if (isDiscoveryRequest(requested) && !isCartMutationRequest(requested) && !isContextualCartEdit(requested)) {
         const c = context.constraints;
         const hasCurrentOrderLimits = Boolean(c.diet || c.allergens.length || c.maxBudget !== null || c.maxEtaMinutes !== null || c.cuisine || c.spiceLevel !== null || c.minSpiceLevel !== null || context.destination);
         const suggested: Record<string, unknown> = {};
@@ -497,7 +531,7 @@ export class GenieService {
           outputTokens = (outputTokens ?? 0) + (usage?.outputTokens ?? 0);
         },
       });
-      const transactionalTurn = isCartMutationRequest(message) || isContextualCartEdit(message) || /\b(?:checkout|check out|place (?:my |the |an )?order|buy (?:it|this)|cancel (?:my |the )?order)\b/i.test(message);
+      const transactionalTurn = isCartMutationRequest(requested) || isContextualCartEdit(requested) || /\b(?:checkout|check out|place (?:my |the |an )?order|buy (?:it|this)|cancel (?:my |the )?order)\b/i.test(requested);
       if (!transactionalTurn) sink.merge(result.toUIMessageStream({ sendReasoning: false }));
       const answer = (await result.text).trim();
       if (transactionalTurn) {
@@ -510,7 +544,7 @@ export class GenieService {
         } else if (verifiedOrders.length) {
           const order = verifiedOrders.at(-1)!;
           await reply(`Order ${String(order.id)} is now ${String(order.status).toLowerCase().replace(/_/g, ' ')}.`);
-        } else if (/\b(?:checkout|check out|place|buy)\b/i.test(message)) {
+        } else if (/\b(?:checkout|check out|place|buy)\b/i.test(requested)) {
           await reply('An order needs a current preview and your explicit approval in a separate message. Please review your cart and request a preview.');
         } else {
           await reply('I could not verify a cart or order change. Please check your cart or orders before trying again.');
