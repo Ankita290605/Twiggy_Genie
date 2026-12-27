@@ -8,29 +8,29 @@ export function registerCartTools(server: McpServer, userId: string, cart: CartS
     description: 'Add a dish to your persistent cart. Refuses unsafe or closed-restaurant dishes and requires replaceCart=true to replace another restaurant.',
     inputSchema: addInput, outputSchema: cartOutput,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
-  }, async (args) => executeTool(() => cart.add(userId, args)));
+  }, async ({ destination, ...input }) => executeTool(() => cart.add(userId, input, destination)));
 
   server.registerTool('view_cart', {
     description: 'View your cart, exact current-price totals, ETA, and any compatibility issues. Works when the cart is empty.',
     inputSchema: viewInput, outputSchema: cartOutput,
     annotations: { readOnlyHint: true },
-  }, async () => executeTool(() => cart.get(userId)));
+  }, async ({ destination }) => executeTool(() => cart.get(userId, destination)));
 
   server.registerTool('update_cart_item', {
     description: 'Set the quantity of one existing cart dish. Quantity zero removes it and invalidates an older order preview.',
     inputSchema: updateInput, outputSchema: cartOutput,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
-  }, async ({ dishId, quantity }) => executeTool(() => cart.setQuantity(userId, dishId, quantity)));
+  }, async ({ dishId, quantity, destination }) => executeTool(() => cart.setQuantity(userId, dishId, quantity, destination)));
 
   server.registerTool('remove_from_cart', {
     description: 'Remove one dish from your cart and invalidate an older order preview if the cart changes.',
     inputSchema: removeInput, outputSchema: cartOutput,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
-  }, async ({ dishId }) => executeTool(() => cart.remove(userId, dishId)));
+  }, async ({ dishId, destination }) => executeTool(() => cart.remove(userId, dishId, destination)));
 
   server.registerTool('clear_cart', {
     description: 'Clear your cart; existing previews become stale when the cart changes.',
     inputSchema: viewInput, outputSchema: cartOutput,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
-  }, async () => executeTool(() => cart.clear(userId)));
+  }, async ({ destination }) => executeTool(() => cart.clear(userId, destination)));
 }

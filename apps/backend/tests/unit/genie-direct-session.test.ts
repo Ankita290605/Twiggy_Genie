@@ -28,6 +28,18 @@ describe('direct guarded commerce adapter', () => {
     await h.session.call('preview_order', { maxTotal: 500, maxEtaMinutes: 45 });
     expect(h.orders.preview).toHaveBeenCalledWith('user-1', { maxTotal: 500, maxEtaMinutes: 45 });
   });
+  it('keeps the validated conversation destination on direct cart and preview actions', async () => {
+    const h = fixture();
+    const destination = { city: 'Delhi', deliveryAddress: '24 Connaught Place, New Delhi' };
+    await h.session.call('get_menu', { dishId: 'D0001', destination });
+    await h.session.call('view_cart', { destination });
+    await h.session.call('add_to_cart', { dishId: 'D0001', destination });
+    await h.session.call('preview_order', { destination });
+    expect(h.menu.findDish).toHaveBeenCalledWith('user-1', 'D0001', expect.objectContaining({ destination }));
+    expect(h.cart.get).toHaveBeenCalledWith('user-1', destination);
+    expect(h.cart.add).toHaveBeenCalledWith('user-1', expect.objectContaining({ dishId: 'D0001' }), destination);
+    expect(h.orders.preview).toHaveBeenCalledWith('user-1', { destination });
+  });
 
   it('never exposes placement through the deterministic browser adapter', async () => {
     const h = fixture();

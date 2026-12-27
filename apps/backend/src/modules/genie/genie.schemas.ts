@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { allergensSchema, moneySchema, userDietSchema } from '../../shared/validators/domain.validators.js';
+import { destinationOverrideSchema } from '../commerce/destination.js';
 
 export const conversationIdSchema = z.string().uuid();
 export const createConversationSchema = z.object({ title: z.string().trim().min(1).max(120).optional() }).strict();
@@ -34,9 +35,19 @@ export const pendingCheckoutSchema = z.object({
   encryptedChallenge: encryptedChallengeSchema.nullable(),
 }).strict();
 
+export const pendingCartEditSchema = z.object({
+  kind: z.enum(['update', 'remove']),
+  dishId: z.string().regex(/^D\d{4,}$/),
+  quantity: z.number().int().min(0).max(99),
+  cartVersion: z.number().int().min(0),
+  expiresAt: z.string().datetime(),
+}).strict();
+
 export const conversationContextSchema = z.object({
   constraints: activeConstraintsSchema,
   pending: pendingCheckoutSchema.nullable(),
+  pendingCartEdit: pendingCartEditSchema.nullable().default(null),
+  destination: destinationOverrideSchema.nullable().default(null),
   lastRestaurantId: z.string().regex(/^R\d{3,}$/).nullable(),
   lastDishId: z.string().regex(/^D\d{4,}$/).nullable(),
   lastOrderId: z.string().uuid().nullable(),
@@ -51,5 +62,5 @@ export type ConversationContext = z.infer<typeof conversationContextSchema>;
 export type ChatInput = z.infer<typeof chatSchema>;
 
 export function initialConversationContext(): ConversationContext {
-  return { constraints: { diet: null, allergens: [], maxBudget: null, maxEtaMinutes: null, cuisine: null, spiceLevel: null }, pending: null, lastRestaurantId: null, lastDishId: null, lastOrderId: null, recentDishes: [], presentedDishIds: [], presentedOrderReliable: false };
+  return { constraints: { diet: null, allergens: [], maxBudget: null, maxEtaMinutes: null, cuisine: null, spiceLevel: null }, pending: null, pendingCartEdit: null, destination: null, lastRestaurantId: null, lastDishId: null, lastOrderId: null, recentDishes: [], presentedDishIds: [], presentedOrderReliable: false };
 }

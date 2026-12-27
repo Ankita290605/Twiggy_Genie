@@ -1,6 +1,6 @@
 # Production deployment preparation (Phase 7.2A)
 
-The frontend and backend were manually deployed before this correction. The supplied public origins are `https://twiggygenie-phi-six.vercel.app` and `https://twiggy-genie-r2w5.onrender.com`. Dashboard settings remain unverified. Use this procedure to correct those services: one Vercel Hobby frontend, one Render Free Node web service in Frankfurt, and the existing Supabase PostgreSQL project in Ireland. Do not reseed the catalogue. Verify the backend before updating the frontend's routing URL. Credentials shown in shared diagnostics must be rotated before production is considered secure.
+The frontend and backend were manually deployed before this correction. The supplied public origins are `https://twiggy-genie-lyart-xi.vercel.app` and `https://twiggy-genie-r2w5.onrender.com`. Dashboard settings remain unverified. Use this procedure to correct those services: one Vercel Hobby frontend, one Render Free Node web service in Frankfurt, and the existing Supabase PostgreSQL project in Ireland. Do not reseed the catalogue. Verify the backend before updating the frontend's routing URL. Credentials shown in shared diagnostics must be rotated before production is considered secure.
 
 ## Render backend dashboard
 
@@ -27,7 +27,7 @@ Set the following in the Render dashboard, never in source control. The examples
 | `DATABASE_URL` | Yes | `<Supabase transaction pooler URL, port 6543, pgbouncer=true>`; Prisma runtime pool | Existing Supabase project → Connect → transaction pooler |
 | `DIRECT_URL` | Yes | `<Supabase direct/session URL, port 5432>`; Prisma schema and migrations | Existing Supabase project → Connect → session/direct connection |
 | `JWT_SECRET` | Yes | `<new strong random value, at least 32 characters>`; signs JWTs and approval challenges. Preserve the existing value if existing sessions must remain valid | Existing secret manager or generate securely once |
-| `CORS_ORIGIN` | Yes | `https://twiggygenie-phi-six.vercel.app`; exact trusted browser Origin, no trailing slash or wildcard | Supplied Vercel production domain |
+| `CORS_ORIGIN` | Yes | `https://twiggy-genie-lyart-xi.vercel.app`; exact trusted browser Origin, no trailing slash or wildcard | Supplied Vercel production domain |
 | `GOOGLE_GENERATIVE_AI_API_KEY` | Yes for Genie | `<Gemini API key>`; server-only model access | Existing Google AI key management |
 
 Recommended production settings, all supported by the current environment schema:
@@ -97,6 +97,6 @@ Platform references: [Render web service and port binding](https://render.com/do
 
 ## Local verification evidence
 
-The supplied Render build log showed missing model and error exports from `@prisma/client`, consistent with TypeScript compiling against an ungenerated Prisma Client. The backend build now generates the client before TypeScript compilation. Public probes on 27 December 2026 returned HTTP 200 for the Vercel homepage, HTTP 404 for direct `/login` and `/api/health` on Vercel, and no bytes from Render `/api/health` before a 35-second client timeout. The deployed rewrite and SPA fallback were therefore missing or ineffective. Render's public runtime state cannot be diagnosed from that timeout alone. These source corrections are not deployed yet.
+The supplied Render build log showed missing model and error exports from `@prisma/client`, consistent with TypeScript compiling against an ungenerated Prisma Client. The backend build now generates the client before TypeScript compilation. Public probes of the former frontend host on 27 December 2026 returned HTTP 200 for its homepage, HTTP 404 for direct `/login` and `/api/health` on Vercel, and no bytes from Render `/api/health` before a 35-second client timeout. The deployed rewrite and SPA fallback were therefore missing or ineffective. Render's public runtime state cannot be diagnosed from that timeout alone. These source corrections are not deployed yet.
 
 The root frozen-lockfile install completed with pnpm 10.34.10, Prisma Client generation succeeded, and a read-only migration check found four applied migrations. A production-mode compiled backend started locally with the simulator disabled and `/api/health` returned HTTP 200 with the database connected. The local Windows process termination did not prove graceful signal handling. The frontend production bundle contained no localhost API URL or configured backend secret value. The combined regression passed 125 tests with zero failures and three isolated PostgreSQL tests skipped; typecheck, lint and build passed. A fresh production-mode `--prod=false` install was not exercised locally because pnpm would replace the existing populated `node_modules` in a noninteractive session; lockfile-only validation of that flag passed. No live Vercel-to-Render flow was verified during this preparation.

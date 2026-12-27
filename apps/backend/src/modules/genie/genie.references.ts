@@ -109,7 +109,11 @@ export function resolveDishReference(context: ConversationContext, text: string)
 export function directCartAction(context: ConversationContext, text: string): { kind: 'add' | 'update'; dishId: string; quantity: number } | { kind: 'clarify' } | null {
   if (/^make it (?:two|2)[.!]?$/i.test(text.trim())) return context.lastDishId ? { kind: 'update', dishId: context.lastDishId, quantity: 2 } : { kind: 'clarify' };
   if (!/^add\s+.+[.!]?$/i.test(text.trim())) return null;
-  const requested = text.trim().replace(/[.!]$/, '').replace(/^add\s+(?:the\s+)?/i, '').replace(/\s+to\s+(?:(?:my|the)\s+)?cart$/i, '').trim();
+  let requested = text.trim().replace(/[.!]$/, '').replace(/^add\s+(?:the\s+)?/i, '').replace(/\s+to\s+(?:(?:my|the)\s+)?cart$/i, '').trim();
+  const quantityWord = /^(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\s+/i.exec(requested)?.[1];
+  const quantity = quantityWord ? counts[quantityWord.toLowerCase()] ?? Number(quantityWord) : 1;
+  if (quantityWord) requested = requested.slice(quantityWord.length).trim();
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return null;
   const ordinal = /^(?:(?:the\s+)?(?:first|second|third|1st|2nd|3rd)\s+(?:option|one|dish|item))$/i.test(requested);
   const resolved = resolveDishReference(context, text);
   if (resolved.kind === 'ambiguous') return { kind: 'clarify' };
@@ -118,5 +122,37 @@ export function directCartAction(context: ConversationContext, text: string): { 
   if (!dish) return null;
   const sameWords = (name: string) => words(requested).sort().join('|') === words(name).sort().join('|');
   if (!ordinal && !sameWords(dish.name) && !sameWords(dish.name.split('(')[0]!)) return null;
-  return { kind: 'add', dishId: dish.id, quantity: 1 };
+  return { kind: 'add', dishId: dish.id, quantity };
+}
+
+type CartEntry = { dishId: string; name: string; quantity: number };
+type CartEdit = { kind: 'update' | 'remove'; dishId: string; quantity: number } | { kind: 'clarify' };
+const counts: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+function count(value: string): number { return counts[value.toLowerCase()] ?? Number(value); }
+
+/** Resolve conversational edits only against the authenticated current cart. */
+export function resolveCartEdit(message: string, items: CartEntry[]): CartEdit | null {
+  const text = message.trim().toLowerCase();
+  const amount = '(zero|one|two|three|four|five|six|seven|eight|nine|ten|\\d{1,2})';
+  const absolute = new RegExp(`\\b(?:make|set|change|update)(?:\\s+(?:it|that|the\\s+quantity))?\\s+(?:to\\s+)?${amount}\\b|\\b(?:only\\s+need|need\\s+just|just\\s+need)\\s+${amount}\\b`, 'i').exec(text);
+  const increase = new RegExp(`\\b(?:add|increase|raise)(?:\\s+(?:it|that))?\\s+(?:by\\s+)?${amount}\\s+more\\b|\\b(?:increase|raise)\\s+(?:it\\s+)?by\\s+${amount}\\b`, 'i').exec(text);
+  const decrease = new RegExp(`\\b(?:reduce|decrease|lower)(?:\\s+(?:it|that))?\\s+(?:by\\s+)?${amount}\\b`, 'i').exec(text)
+    ?? new RegExp(`\\b(?:reduce|decrease|lower)\\b.{0,90}?\\bby\\s+${amount}\\b`, 'i').exec(text);
+  const remove = /\b(?:remove|delete)\b/.test(text) && /\b(?:item|dish|that|this|it)\b/.test(text);
+  if (!absolute && !increase && !decrease && !remove) return null;
+  const matches = items.filter((item) => {
+    const name = item.name.toLowerCase();
+    const base = name.split('(')[0]!.trim();
+    return text.includes(name) || (base.length >= 4 && text.includes(base));
+  });
+  const target = matches.length === 1 ? matches[0] : matches.length === 0 && items.length === 1 ? items[0] : null;
+  if (!target) return { kind: 'clarify' };
+  if (remove) return { kind: 'remove', dishId: target.dishId, quantity: 0 };
+  const requested = absolute ? count(absolute[1] ?? absolute[2]!) : increase ? target.quantity + count(increase[1] ?? increase[2]!) : target.quantity - count(decrease![1]!);
+  if (!Number.isInteger(requested) || requested < 0 || requested > 99) return { kind: 'clarify' };
+  return { kind: 'update', dishId: target.dishId, quantity: requested };
+}
+
+export function isContextualCartEdit(message: string): boolean {
+  return /\b(?:make|set|change|update|only need|need just|just need|add\s+(?:one|two|three|four|five|\d+)\s+more|increase|raise|reduce|decrease|lower|remove|delete)\b/i.test(message);
 }

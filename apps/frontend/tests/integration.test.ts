@@ -3,10 +3,22 @@ import { ApiError, cartFromEvents, previewFromEvents, queryKeys, request } from 
 import { watchOrderStatus } from '../src/lib/api/order-events';
 import { createUiStreamParser } from '../src/lib/streaming/ui-stream';
 import { storedTheme } from '../src/providers/ThemeProvider';
+import { editorialImages, illustrativeFoodImage, illustrativeRestaurantImage } from '../src/lib/food-images';
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe('frontend API and stream integration', () => {
+  it('uses category-specific, stable illustrative images and a neutral uncertain fallback', () => {
+    expect(illustrativeFoodImage('Chole Bhature Combo')).toContain('chole-bhature');
+    expect(illustrativeFoodImage('Vegetarian Pizza', 'veg')).toContain('pizza');
+    expect(illustrativeFoodImage('Chicken Pizza', 'nonveg')).toBe(illustrativeFoodImage('Unknown speciality'));
+    expect(illustrativeFoodImage('Unknown speciality')).toContain('Illustrative%20plate');
+    expect(illustrativeFoodImage('Chole Bhature Combo')).not.toBe(editorialImages.hero);
+    const a = illustrativeRestaurantImage({ id: 'R001', cuisine: 'North Indian' });
+    const b = illustrativeRestaurantImage({ id: 'R002', cuisine: 'North Indian' });
+    expect(a).not.toBe(b);
+    expect(illustrativeRestaurantImage({ id: 'R001', cuisine: 'North Indian' })).toBe(a);
+  });
   it('parses split AI SDK SSE frames and structured Genie events', () => {
     const parts: unknown[] = [];
     const parser = createUiStreamParser((part) => parts.push(part));

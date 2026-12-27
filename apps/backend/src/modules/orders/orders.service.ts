@@ -5,6 +5,7 @@ import { AppError } from '../../shared/errors/app-error.js';
 import { publishOrderStatus } from './order-events.js';
 import { CartService, type Tx, withLockedCart } from '../cart/cart.service.js';
 import { getCommerceProfile } from '../commerce/safety.js';
+import { profileAtDestination, type DestinationOverride } from '../commerce/destination.js';
 import type { PlaceOrderInput, PreviewInput } from './orders.schemas.js';
 
 export interface SimulationSchedule { acceptedSeconds: number; preparingSeconds: number; outForDeliverySeconds: number; deliveredSeconds: number; }
@@ -14,6 +15,7 @@ type Snapshot = {
   totalAmount: string; etaMinutes: number; deliveryAddress: string;
   profile: { diet: string; allergens: string[]; city: string | null; latitude: string | null; longitude: string | null };
   maxTotal: number | null; maxEtaMinutes: number | null;
+  destination?: DestinationOverride;
 };
 
 function hash(value: string): string { return crypto.createHash('sha256').update(value).digest('hex'); }
@@ -23,10 +25,11 @@ export class OrderService {
 
   private async quote(tx: Tx, userId: string, cart: Cart, limits: PreviewInput): Promise<{ snapshot: Snapshot; summary: Awaited<ReturnType<CartService['summary']>> }> {
     const profile = await getCommerceProfile(tx, userId);
-    const summary = await this.cart.summary(tx, userId, cart.id, profile);
+    const summary = await this.cart.summary(tx, userId, cart.id, profile, undefined, limits.destination);
     if (summary.items.length === 0 || !summary.restaurant) throw AppError.conflict('Cart is empty.', 'CART_EMPTY');
     if (summary.issues.length) throw new AppError(409, summary.issues[0] ?? 'CART_INVALID', 'Cart is no longer eligible for checkout.', { issues: summary.issues });
-    if (!profile.deliveryAddress) throw AppError.badRequest('Set a delivery address before checkout.', undefined, 'DELIVERY_ADDRESS_REQUIRED');
+    const effectiveProfile = profileAtDestination(profile, limits.destination);
+    if (!effectiveProfile.deliveryAddress) throw AppError.badRequest('Set a delivery address before checkout.', undefined, 'DELIVERY_ADDRESS_REQUIRED');
     if (!summary.eta) throw AppError.conflict('Delivery estimate unavailable.', 'ETA_UNAVAILABLE');
     const total = new Prisma.Decimal(summary.totalAmount);
     if (limits.maxTotal !== undefined && total.gt(limits.maxTotal)) throw AppError.conflict('Order exceeds the explicit maximum total.', 'BUDGET_EXCEEDED');
@@ -34,9 +37,10 @@ export class OrderService {
     const snapshot: Snapshot = {
       cartId: cart.id, cartVersion: cart.version, restaurantId: summary.restaurant.id,
       items: summary.items.map((item) => ({ dishId: item.dishId, name: item.name, quantity: item.quantity, unitPrice: item.unitPrice, subtotal: item.subtotal })),
-      totalAmount: summary.totalAmount, etaMinutes: summary.eta.estimatedDeliveryMinutes, deliveryAddress: profile.deliveryAddress,
-      profile: { diet: profile.diet, allergens: [...profile.allergens], city: profile.city, latitude: profile.latitude?.toFixed(6) ?? null, longitude: profile.longitude?.toFixed(6) ?? null },
+      totalAmount: summary.totalAmount, etaMinutes: summary.eta.estimatedDeliveryMinutes, deliveryAddress: effectiveProfile.deliveryAddress,
+      profile: { diet: profile.diet, allergens: [...profile.allergens], city: effectiveProfile.city, latitude: effectiveProfile.latitude?.toFixed(6) ?? null, longitude: effectiveProfile.longitude?.toFixed(6) ?? null },
       maxTotal: limits.maxTotal ?? null, maxEtaMinutes: limits.maxEtaMinutes ?? null,
+      ...(limits.destination ? { destination: limits.destination } : {}),
     };
     return { snapshot, summary };
   }
@@ -47,7 +51,7 @@ export class OrderService {
       const now = this.now();
       const requiresExtraConfirmation = new Prisma.Decimal(snapshot.totalAmount).gt(2000);
       const confirmation = await tx.orderConfirmation.create({ data: { userId, cartId: cart.id, cartVersion: cart.version, quotedTotal: new Prisma.Decimal(snapshot.totalAmount), snapshot: snapshot as unknown as Prisma.InputJsonValue, requiresExtraConfirmation, expiresAt: new Date(now.getTime() + 300000) } });
-      return { confirmationId: confirmation.id, expiresAt: confirmation.expiresAt.toISOString(), cartVersion: cart.version, restaurant: summary.restaurant, items: summary.items, totalAmount: summary.totalAmount, deliveryAddress: snapshot.deliveryAddress, estimatedDeliveryMinutes: snapshot.etaMinutes, estimatedDeliveryAt: new Date(now.getTime() + snapshot.etaMinutes * 60000).toISOString(), requiresExtraConfirmation, defaultBudget: summary.defaultBudget };
+      return { confirmationId: confirmation.id, expiresAt: confirmation.expiresAt.toISOString(), cartVersion: cart.version, restaurant: summary.restaurant, items: summary.items, totalAmount: summary.totalAmount, deliveryAddress: snapshot.deliveryAddress, ...(input.destination ? { destinationApproximate: true } : {}), estimatedDeliveryMinutes: snapshot.etaMinutes, estimatedDeliveryAt: new Date(now.getTime() + snapshot.etaMinutes * 60000).toISOString(), requiresExtraConfirmation, defaultBudget: summary.defaultBudget };
     });
   }
 
@@ -61,7 +65,7 @@ export class OrderService {
       if (confirmation.expiresAt <= now) throw AppError.conflict('Confirmation expired.', 'CONFIRMATION_EXPIRED');
       if (confirmation.cartId !== cart.id || confirmation.cartVersion !== cart.version) throw AppError.conflict('Cart changed after preview.', 'CONFIRMATION_STALE');
       const prior = confirmation.snapshot as Snapshot;
-      const { snapshot } = await this.quote(tx, userId, cart, { maxTotal: prior.maxTotal ?? undefined, maxEtaMinutes: prior.maxEtaMinutes ?? undefined });
+      const { snapshot } = await this.quote(tx, userId, cart, { maxTotal: prior.maxTotal ?? undefined, maxEtaMinutes: prior.maxEtaMinutes ?? undefined, destination: prior.destination });
       if (!isDeepStrictEqual(snapshot, prior) || !confirmation.quotedTotal.eq(snapshot.totalAmount)) throw AppError.conflict('Order details changed after preview.', 'CONFIRMATION_STALE');
       if (confirmation.requiresExtraConfirmation) {
         if (!confirmation.initialApprovedAt || !input.extraApprovalToken) {

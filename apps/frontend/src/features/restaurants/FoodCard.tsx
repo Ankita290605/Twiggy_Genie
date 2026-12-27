@@ -6,7 +6,7 @@ export function FoodCard({ dish, onAdd, busy = false, compact = false }: { dish:
   const eta = dish.estimatedDeliveryMinutes ?? dish.eta?.estimatedDeliveryMinutes;
   return <article className={`food-card surface overflow-hidden rounded-2xl ${compact ? 'flex min-h-32' : ''}`}>
     <div className={`relative overflow-hidden ${compact ? 'w-32 shrink-0' : 'aspect-[1.55]'}`}>
-      <img src={illustrativeFoodImage(dish.name)} alt={`Illustrative food photograph for ${dish.name}`} loading="lazy" className="food-photo" />
+      <img src={illustrativeFoodImage(dish.name, dish.vegType)} alt={`Illustrative food image for ${dish.name}`} loading="lazy" className="food-photo" />
       <span className="absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-1 text-[10px] text-white">Illustrative image</span>
     </div>
     <div className="flex min-w-0 flex-1 flex-col p-3.5">

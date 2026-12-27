@@ -1,6 +1,7 @@
 import { Prisma, type Cart, type PrismaClient, type UserProfile } from '@prisma/client';
 import { AppError } from '../../shared/errors/app-error.js';
 import { EtaService } from '../commerce/eta.service.js';
+import { profileAtDestination, type DestinationOverride } from '../commerce/destination.js';
 import { assertDishSafe, dishIssues, getCommerceProfile } from '../commerce/safety.js';
 import type { AddCartItemInput } from './cart.schemas.js';
 
@@ -42,17 +43,19 @@ export async function withLockedCart<T>(prisma: PrismaClient, userId: string, wo
 export class CartService {
   constructor(private readonly prisma: PrismaClient, private readonly eta: EtaService) {}
 
-  async get(userId: string) {
+  async get(userId: string, destination?: DestinationOverride) {
     const [profile, cart] = await Promise.all([
       getCommerceProfile(this.prisma, userId),
       this.prisma.cart.findUnique({ where: { userId }, include: cartSummaryInclude }),
     ]);
-    return this.summary(this.prisma, userId, cart?.id ?? null, profile, cart ?? undefined);
+    return this.summary(this.prisma, userId, cart?.id ?? null, profile, cart ?? undefined, destination);
   }
 
-  async summary(db: PrismaClient | Tx, userId: string, cartId: string | null, knownProfile?: UserProfile, knownCart?: LoadedCart) {
+  async summary(db: PrismaClient | Tx, userId: string, cartId: string | null, knownProfile?: UserProfile, knownCart?: LoadedCart, destination?: DestinationOverride) {
     const profile = knownProfile ?? await getCommerceProfile(db, userId);
-    if (!cartId) return { id: null, version: 0, restaurant: null, items: [], totalAmount: '0.00', eta: null, issues: [] as string[], defaultBudget: profile.defaultBudget?.toFixed(2) ?? null };
+    const location = profileAtDestination(profile, destination);
+    const locationView = destination ? { deliveryAddress: destination.deliveryAddress, destinationApproximate: true } : {};
+    if (!cartId) return { id: null, version: 0, restaurant: null, items: [], totalAmount: '0.00', eta: null, issues: [] as string[], defaultBudget: profile.defaultBudget?.toFixed(2) ?? null, ...locationView };
     const cart = knownCart ?? await db.cart.findUnique({ where: { id: cartId }, include: cartSummaryInclude });
     if (!cart || cart.userId !== userId) throw AppError.notFound('Cart not found.', 'CART_NOT_FOUND');
     const issues = new Set<string>();
@@ -68,11 +71,11 @@ export class CartService {
     });
     if (cart.items.length > 0 && !cart.restaurant) issues.add('RESTAURANT_MISSING');
     if (cart.restaurant && !cart.restaurant.isOpen) issues.add('RESTAURANT_CLOSED');
-    const eta = cart.restaurant && items.length > 0 ? this.eta.calculate(profile, cart.restaurant, maxPrep) : null;
-    return { id: cart.id, version: cart.version, restaurant: cart.restaurant ? { id: cart.restaurant.id, name: cart.restaurant.name, city: cart.restaurant.city, isOpen: cart.restaurant.isOpen } : null, items, totalAmount: total.toFixed(2), eta, issues: [...issues], defaultBudget: profile.defaultBudget?.toFixed(2) ?? null };
+    const eta = cart.restaurant && items.length > 0 ? this.eta.calculate(location, cart.restaurant, maxPrep) : null;
+    return { id: cart.id, version: cart.version, restaurant: cart.restaurant ? { id: cart.restaurant.id, name: cart.restaurant.name, city: cart.restaurant.city, isOpen: cart.restaurant.isOpen } : null, items, totalAmount: total.toFixed(2), eta, issues: [...issues], defaultBudget: profile.defaultBudget?.toFixed(2) ?? null, ...locationView };
   }
 
-  async add(userId: string, input: AddCartItemInput) {
+  async add(userId: string, input: AddCartItemInput, destination?: DestinationOverride) {
     return withLockedCart(this.prisma, userId, async (tx, cart) => {
       const [profile, dish] = await Promise.all([getCommerceProfile(tx, userId), tx.dish.findUnique({ where: { id: input.dishId }, include: { restaurant: true } })]);
       if (!dish) throw AppError.notFound('Dish not found.', 'DISH_NOT_FOUND');
@@ -83,11 +86,11 @@ export class CartService {
       const item = await tx.cartItem.upsert({ where: { cartId_dishId: { cartId: cart.id, dishId: dish.id } }, create: { cartId: cart.id, dishId: dish.id, quantity: input.quantity }, update: { quantity: { increment: input.quantity } } });
       if (item.quantity > 99) throw AppError.badRequest('Quantity exceeds 99.', undefined, 'INVALID_QUANTITY');
       const updated = await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: dish.restaurantId, version: { increment: 1 } }, include: cartSummaryInclude });
-      return this.summary(tx, userId, cart.id, profile, updated);
+      return this.summary(tx, userId, cart.id, profile, updated, destination);
     });
   }
 
-  async setQuantity(userId: string, dishId: string, quantity: number) {
+  async setQuantity(userId: string, dishId: string, quantity: number, destination?: DestinationOverride) {
     return withLockedCart(this.prisma, userId, async (tx, cart) => {
       const existing = await tx.cartItem.findUnique({ where: { cartId_dishId: { cartId: cart.id, dishId } }, include: { dish: { include: { restaurant: true } } } });
       if (!existing) throw AppError.notFound('Cart item not found.', 'CART_ITEM_NOT_FOUND');
@@ -105,26 +108,26 @@ export class CartService {
         const restaurantId = hasItems ? cart.restaurantId : null;
         updated = await tx.cart.update({ where: { id: cart.id }, data: { restaurantId, version: { increment: 1 } }, include: cartSummaryInclude });
       }
-      return this.summary(tx, userId, cart.id, profile, updated);
+      return this.summary(tx, userId, cart.id, profile, updated, destination);
     });
   }
 
-  async remove(userId: string, dishId: string) {
+  async remove(userId: string, dishId: string, destination?: DestinationOverride) {
     return withLockedCart(this.prisma, userId, async (tx, cart) => {
       const removed = await tx.cartItem.deleteMany({ where: { cartId: cart.id, dishId } });
       if (removed.count) {
         const remaining = await tx.cartItem.count({ where: { cartId: cart.id } });
         await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: remaining ? cart.restaurantId : null, version: { increment: 1 } } });
       }
-      return this.summary(tx, userId, cart.id);
+      return this.summary(tx, userId, cart.id, undefined, undefined, destination);
     });
   }
 
-  async clear(userId: string) {
+  async clear(userId: string, destination?: DestinationOverride) {
     return withLockedCart(this.prisma, userId, async (tx, cart) => {
       const removed = await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
       if (removed.count || cart.restaurantId) await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: null, version: { increment: 1 } } });
-      return this.summary(tx, userId, cart.id);
+      return this.summary(tx, userId, cart.id, undefined, undefined, destination);
     });
   }
 }

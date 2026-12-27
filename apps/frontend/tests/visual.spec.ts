@@ -10,7 +10,7 @@ const preview = { confirmationId: 'd7e59f5f-9204-4c0e-a5f2-3ce240f4a789', expire
 const order = { id: 'c0dc4eab-1500-4dd1-a683-2f6654d73332', status: 'PLACED', totalAmount: dish.price, deliveryAddress: profile.deliveryAddress, estimatedDeliveryAt: preview.estimatedDeliveryAt, createdAt: new Date().toISOString(), nextStatusAt: null, items: [{ dishId: dish.id, name: dish.name, quantity: 1, subtotal: dish.price }], history: [{ newStatus: 'PLACED', previousStatus: null, createdAt: new Date().toISOString() }] };
 const conversation = { id: 'ed33408f-6f85-4cc1-8ced-669be646c154', title: 'A dinner idea', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), pendingApproval: null, constraints: { diet: 'veg', allergens: ['peanut'], maxBudget: 500, maxEtaMinutes: 35, cuisine: null, spiceLevel: null }, messages: [{ id: 'm1', role: 'user', content: { text: 'Find a vegetarian dinner without peanuts under ₹500 within 35 minutes.' }, createdAt: new Date().toISOString() }, { id: 'm2', role: 'assistant', content: { text: 'Crisp Masala Dosa at Garden Table fits your saved requirements.' }, createdAt: new Date().toISOString() }] };
 
-async function mockApi(page: Page, authenticated: boolean, state: { cart: typeof emptyCart | typeof fullCart } = { cart: fullCart }) {
+async function mockApi(page: Page, authenticated: boolean, state: { cart: typeof emptyCart | typeof fullCart; conversation?: typeof conversation } = { cart: fullCart }) {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
@@ -19,9 +19,16 @@ async function mockApi(page: Page, authenticated: boolean, state: { cart: typeof
     if (path === '/api/auth/me') return authenticated ? reply({ success: true, data: { user, profile } }) : reply({ error: { code: 'UNAUTHORIZED', message: 'Sign in.' } }, 401);
     if (path === '/api/cart') return reply(state.cart);
     if (path === '/api/genie/conversations' && route.request().method() === 'POST') return reply({ conversation }, 201);
-    if (path === '/api/genie/conversations' && route.request().method() === 'GET') return reply({ items: [conversation], page: 1, hasMore: false });
-    if (path === `/api/genie/conversations/${conversation.id}`) return reply({ conversation });
+    if (path === '/api/genie/conversations' && route.request().method() === 'GET') return reply({ items: [state.conversation ?? conversation], page: 1, hasMore: false });
+    if (path === `/api/genie/conversations/${conversation.id}`) return reply({ conversation: state.conversation ?? conversation });
     if (path === `/api/genie/conversations/${conversation.id}/chat`) {
+      const text = (route.request().postDataJSON() as { message: string }).message;
+      const prior = state.conversation ?? conversation;
+      state.conversation = { ...prior, messages: [
+        ...prior.messages,
+        { id: `m-user-${prior.messages.length}`, role: 'user', content: { text }, createdAt: new Date().toISOString() },
+        { id: `m-assistant-${prior.messages.length}`, role: 'assistant', content: { text: 'Here is a live catalogue option that matches your preferences.', calls: [], presentations: [{ kind: 'catalogue', toolCallId: 'visual-call', data: { restaurants: [restaurant], dishes: [dish] } }] }, createdAt: new Date().toISOString() },
+      ] } as typeof conversation;
       const events = [
         { type: 'data-genie', data: { kind: 'tool_start', tool: 'search_restaurants', toolCallId: 'visual-call' } },
         { type: 'data-genie', data: { kind: 'tool_result', tool: 'search_restaurants', toolCallId: 'visual-call', data: { durationMs: 810 } } },
@@ -40,6 +47,66 @@ async function mockApi(page: Page, authenticated: boolean, state: { cart: typeof
     return reply({ error: { code: 'UNMOCKED', message: path } }, 404);
   });
 }
+
+test('historical cards stay attached to their assistant turns after reopening', async ({ page }) => {
+  const secondDish = { ...dish, id: 'D0002', name: 'Golden Masala Dosa' };
+  const snapshot = (toolCallId: string, item: typeof dish) => [{ kind: 'catalogue' as const, toolCallId, data: { restaurants: [restaurant], dishes: [item] } }];
+  const history = { ...conversation, messages: [
+    { id: 'm1', role: 'user', content: { text: 'First discovery' }, createdAt: '2026-01-01T10:00:00.000Z' },
+    { id: 'm2', role: 'assistant', content: { text: 'First result', calls: [], presentations: snapshot('first-call', dish) }, createdAt: '2026-01-01T10:00:01.000Z' },
+    { id: 'm3', role: 'user', content: { text: 'Second discovery' }, createdAt: '2026-01-01T10:00:02.000Z' },
+    { id: 'm4', role: 'assistant', content: { text: 'Second result', calls: [], presentations: snapshot('second-call', secondDish) }, createdAt: '2026-01-01T10:00:03.000Z' },
+  ] } as typeof conversation;
+  await mockApi(page, true, { cart: emptyCart, conversation: history });
+  for (let visit = 0; visit < 2; visit++) {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'A dinner idea', exact: true }).click();
+    await expect(page.locator('.food-card')).toHaveCount(2);
+    const texts = await page.locator('.message-markdown').allTextContents();
+    expect(texts).toEqual(['First discovery', 'First result', 'Second discovery', 'Second result']);
+    await expect(page.getByText('Earlier recommendation')).toHaveCount(2);
+  }
+});
+
+test('rapid sends produce one error, recover, and cannot leak into a switched conversation', async ({ page }) => {
+  await mockApi(page, true, { cart: emptyCart });
+  let calls = 0;
+  const gates: Array<() => void> = [];
+  await page.route(`**/api/genie/conversations/${conversation.id}/chat`, async (route) => {
+    calls++;
+    if (calls === 1) {
+      await new Promise<void>((resolve) => { gates.push(resolve); });
+      await route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"data-genie","data":{"kind":"execution_error","code":"GENIE_BUSY","data":{"message":"One request failed."}}}\n\ndata: {"type":"data-genie","data":{"kind":"complete"}}\n\n' });
+    } else if (calls === 2) {
+      await route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"text-delta","id":"recovery","delta":"Recovered."}\n\ndata: {"type":"data-genie","data":{"kind":"complete"}}\n\n' });
+    } else {
+      await new Promise<void>((resolve) => { gates.push(resolve); });
+      await route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"text-delta","id":"stale","delta":"Stale answer."}\n\n' }).catch(() => undefined);
+    }
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'A dinner idea', exact: true }).click();
+  const composer = page.getByLabel('Message Genie');
+  await composer.fill('First request');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect.poll(() => calls).toBe(1);
+  await composer.fill('Accidental duplicate');
+  await composer.press('Enter');
+  expect(calls).toBe(1);
+  gates.shift()?.();
+  await expect(page.getByRole('alert').filter({ hasText: 'One request failed.' })).toHaveCount(1);
+  await composer.fill('Recovery request');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect.poll(() => calls).toBe(2);
+  await expect(page.getByRole('alert').filter({ hasText: 'One request failed.' })).toHaveCount(0);
+  await composer.fill('Third request');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect.poll(() => calls).toBe(3);
+  await page.getByRole('button', { name: 'New conversation' }).click();
+  gates.shift()?.();
+  await expect(page.getByRole('heading', { name: 'Crave better.' })).toBeVisible();
+  await expect(page.getByText('Stale answer.')).toHaveCount(0);
+});
 
 test('quick discovery sends a preference-aware Genie chat request', async ({ page }) => {
   await mockApi(page, true, { cart: emptyCart });

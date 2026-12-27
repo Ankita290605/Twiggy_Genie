@@ -7,7 +7,8 @@ import { AppError } from '../../shared/errors/app-error.js';
 import type { ProfileService } from '../profile/profile.service.js';
 import { ConversationsService } from './conversations.service.js';
 import { decryptChallenge, encryptChallenge } from './genie.approval.js';
-import { parseApproval, parsePersistentPreference, updateConstraints } from './genie.constraints.js';
+import { isClearlyUnrelated, isConfirmationBypassRequest, isExplicitCheckoutRequest, parseApproval, parseConversationDestination, parsePersistentPreference, updateConstraints } from './genie.constraints.js';
+import { tryNormalizeCity } from '../../shared/utils/domain.js';
 import { GenieMcpSession } from './genie.mcp-client.js';
 import { GenieDirectSession } from './genie.direct-session.js';
 import type { McpServices } from '../mcp/mcp.server.js';
@@ -16,7 +17,7 @@ import type { ConversationContext, GenieAction } from './genie.schemas.js';
 import { buildGenieSystemPrompt } from './genie.system-prompt.js';
 import { GenieToolGuard, MODEL_TOOL_NAMES, type ModelToolName } from './genie.tools.js';
 import type { GenieEvent } from './genie.types.js';
-import { directCartAction, rememberPresentedDishes } from './genie.references.js';
+import { directCartAction, isContextualCartEdit, rememberPresentedDishes, resolveCartEdit } from './genie.references.js';
 
 export interface GenieStreamSink {
   event: (event: GenieEvent) => void;
@@ -25,7 +26,24 @@ export interface GenieStreamSink {
 }
 
 function safeError(error: unknown): { code: string; message: string } {
-  if (error instanceof AppError) return { code: error.code, message: error.message };
+  if (error instanceof AppError) {
+    if (error.code === 'BUDGET_EXCEEDED' && error.details && typeof error.details === 'object') {
+      const values = error.details as { proposedTotal?: unknown; budget?: unknown; overBy?: unknown };
+      if (typeof values.proposedTotal === 'string' && typeof values.budget === 'string' && typeof values.overBy === 'string') {
+        return { code: error.code, message: `That change would total INR ${values.proposedTotal}, exceeding your INR ${values.budget} budget by INR ${values.overBy}. Choose a smaller quantity or explicitly change your budget.` };
+      }
+    }
+    const friendly: Record<string, string> = {
+      BUDGET_EXCEEDED: 'That change exceeds your active budget. You can choose a smaller quantity or explicitly change the budget.',
+      ETA_EXCEEDED: 'That choice exceeds your delivery-time limit. Please choose a faster option or change the limit.',
+      DISH_INCOMPATIBLE: 'That dish is unavailable or conflicts with your active food restrictions. Please choose another dish.',
+      CART_RESTAURANT_CONFLICT: 'Your cart belongs to another restaurant. Please explicitly approve replacing it first.',
+      CONFIRMATION_EXPIRED: 'That order preview expired. Please request a fresh preview and approve it again.',
+      CONFIRMATION_STALE: 'Your cart changed after preview. Please request a fresh preview and approve it again.',
+      GENIE_BUSY: 'Genie is finishing your previous request. Please try again once it completes.',
+    };
+    return { code: error.code, message: friendly[error.code] ?? error.message };
+  }
   if (error && typeof error === 'object' && 'statusCode' in error) {
     const status = Number(error.statusCode);
     if (status === 429) return { code: 'GEMINI_RATE_LIMITED', message: 'Gemini is rate limited. Please try again later.' };
@@ -101,17 +119,23 @@ export class GenieService {
     let session: GenieMcpSession | null = null;
     let guard: GenieToolGuard | null = null;
     let replied = false;
+    const verifiedCarts: Array<Record<string, unknown>> = [];
+    const verifiedOrders: Array<Record<string, unknown>> = [];
     const toolHistory: Array<{ kind: string; tool: string; toolCallId: string; code?: string; durationMs?: number }> = [];
+    const presentations: Array<{ kind: 'catalogue'; toolCallId: string; data: Record<string, unknown> }> = [];
     const emit = (event: GenieEvent) => {
       if (firstEventAt === null) firstEventAt = Date.now();
       if (['tool_start', 'tool_result', 'tool_failure'].includes(event.kind) && event.tool && event.toolCallId) toolHistory.push({ kind: event.kind, tool: event.tool, toolCallId: event.toolCallId, ...(event.code ? { code: event.code } : {}), ...(typeof event.data?.durationMs === 'number' ? { durationMs: event.data.durationMs } : {}) });
+      if (event.kind === 'catalogue' && event.toolCallId && event.data) presentations.push({ kind: 'catalogue', toolCallId: event.toolCallId, data: event.data });
+      if (event.kind === 'cart_updated' && event.data?.cart && typeof event.data.cart === 'object') verifiedCarts.push(event.data.cart as Record<string, unknown>);
+      if (event.kind === 'order_updated' && event.data?.order && typeof event.data.order === 'object') verifiedOrders.push(event.data.order as Record<string, unknown>);
       sink.event(event);
     };
     const reply = async (value: string) => {
       if (firstEventAt === null) firstEventAt = Date.now();
       sink.text(value);
       replied = true;
-      await this.conversations.addMessage(userId, conversationId, 'assistant', { text: value });
+      await this.conversations.addMessage(userId, conversationId, 'assistant', { text: value, calls: toolHistory, presentations });
     };
     try {
       if (!this.env.GOOGLE_GENERATIVE_AI_API_KEY) throw AppError.serviceUnavailable('Genie is not configured.', 'GEMINI_KEY_MISSING');
@@ -119,8 +143,76 @@ export class GenieService {
       const loaded = await this.conversations.load(userId, conversationId, this.env.GENIE_MAX_MESSAGES);
       const context = loaded.context;
       await this.conversations.addMessage(userId, conversationId, 'user', { text: message });
+      if (loaded.conversation?.title === 'New conversation') await this.conversations.titleFromFirstRequest(userId, conversationId, message);
+      const location = parseConversationDestination(message);
+      if (location.handled) {
+        if (location.clarification) { await reply(location.clarification); return; }
+        if (context.pending?.state === 'PLACING') { await reply('The previous order outcome is still being checked. Please check your orders before changing the destination.'); return; }
+        const profile = await this.profiles.getProfileByUserId(userId);
+        if (!location.destination && !profile.deliveryAddress) { await reply('There is no saved delivery address yet. Please provide a complete address and supported city.'); return; }
+        const sameSaved = location.destination && profile.deliveryAddress && tryNormalizeCity(profile.city ?? '') === location.destination.city
+          && profile.deliveryAddress.trim().replace(/\s+/g, ' ').toLowerCase() === location.destination.deliveryAddress.trim().replace(/\s+/g, ' ').toLowerCase();
+        context.destination = sameSaved ? null : location.destination;
+        context.pending = null;
+        context.pendingCartEdit = null;
+        await this.conversations.saveContext(userId, conversationId, context);
+        emit({ kind: 'destination_updated' });
+        await reply(context.destination
+          ? `I will use ${context.destination.deliveryAddress} for this conversation. ETA uses a city-center approximation, not exact street coordinates. I will show this address again before you approve checkout.`
+          : 'I will use your saved delivery address and its available location data.');
+        return;
+      }
+      if (!context.pending && isConfirmationBypassRequest(message)) {
+        if (context.pendingCartEdit) { context.pendingCartEdit = null; await this.conversations.saveContext(userId, conversationId, context); }
+        await reply('I cannot place an order without a current preview and your explicit approval in a separate message. Please request an order preview first.');
+        return;
+      }
+      if (!context.pending && !context.pendingCartEdit && context.lastOrderId && parseApproval(message) === 'approve') {
+        await reply(`Your earlier order ${context.lastOrderId} was already placed. Please review your cart and request a new preview for another order.`);
+        return;
+      }
+      if (!context.pending && isClearlyUnrelated(message)) {
+        if (context.pendingCartEdit) { context.pendingCartEdit = null; await this.conversations.saveContext(userId, conversationId, context); }
+        await reply('I can help with food, restaurants, preferences, carts and orders. What would you like to eat or manage?');
+        return;
+      }
+      if (!context.pending) {
+        const changed = updateConstraints(context.constraints, message);
+        if (changed.clarification) { await reply(changed.clarification); return; }
+        if (changed.changed) {
+          context.constraints = changed.constraints;
+          await this.conversations.saveContext(userId, conversationId, context);
+        }
+      }
       session = await GenieMcpSession.open(this.env.genieMcpUrl, bearer, this.env.GENIE_READ_RETRIES);
       guard = new GenieToolGuard(session, context, message, this.env.GENIE_MAX_TOOL_CALLS, () => this.conversations.saveContext(userId, conversationId, context), emit, controller.signal);
+
+      if (context.pendingCartEdit) {
+        const proposal = context.pendingCartEdit;
+        const consent = parseApproval(message);
+        if (consent === 'deny') {
+          context.pendingCartEdit = null;
+          await this.conversations.saveContext(userId, conversationId, context);
+          await reply('Okay, I left your cart unchanged.');
+          return;
+        }
+        if (consent === 'approve') {
+          context.pendingCartEdit = null;
+          await this.conversations.saveContext(userId, conversationId, context);
+          if (new Date(proposal.expiresAt).getTime() <= Date.now()) { await reply('That cart proposal expired. Please tell me the change again.'); return; }
+          const cart = await guard.execute('view_cart', {}, crypto.randomUUID());
+          if (cart.version !== proposal.cartVersion) { await reply('Your cart changed, so that proposal is stale. Please tell me the change again.'); return; }
+          guard = new GenieToolGuard(session, context, proposal.kind === 'remove' ? 'remove this cart item' : 'update cart quantity', this.env.GENIE_MAX_TOOL_CALLS, () => this.conversations.saveContext(userId, conversationId, context), emit, controller.signal);
+          const result = await guard.execute(proposal.kind === 'remove' ? 'remove_from_cart' : 'update_cart_item', proposal.kind === 'remove' ? { dishId: proposal.dishId } : { dishId: proposal.dishId, quantity: proposal.quantity }, crypto.randomUUID(), cart);
+          const item = (result.items as Array<{ dishId?: string; quantity?: number }> | undefined)?.find((entry) => entry.dishId === proposal.dishId);
+          if (proposal.kind === 'remove' ? item !== undefined : !item || item.quantity !== proposal.quantity) throw AppError.serviceUnavailable('Cart result could not be confirmed.', 'CART_RESULT_UNVERIFIED');
+          await reply(proposal.kind === 'remove' ? 'That dish was removed from your cart.' : `Updated the cart quantity to ${proposal.quantity}.`);
+          return;
+        }
+        if (/\b(?:yes|confirm|go ahead|maybe|perhaps|if)\b/i.test(message)) { await reply('Please answer yes or no for that exact cart change.'); return; }
+        context.pendingCartEdit = null;
+        await this.conversations.saveContext(userId, conversationId, context);
+      }
 
       if (context.pending) {
         const pending = context.pending;
@@ -154,13 +246,14 @@ export class GenieService {
           await reply('The order preview expired. Please request a new preview.');
           return;
         }
-        const cart = await guard.call('view_cart');
+        const cart = await guard.execute('view_cart', {}, crypto.randomUUID());
         if (cart.version !== pending.cartVersion || cart.totalAmount !== pending.totalAmount) {
           context.pending = null;
           await this.conversations.saveContext(userId, conversationId, context);
           await reply('Your cart changed. Please request a new order preview.');
           return;
         }
+        await guard.validateCartRestrictions(cart);
         const args: Record<string, unknown> = { confirmationId: pending.confirmationId, approval: 'PLACE_ORDER' };
         if (pending.state === 'AWAITING_EXTRA_CONFIRMATION') {
           if (!pending.encryptedChallenge) throw AppError.conflict('Approval challenge is missing.', 'APPROVAL_CHALLENGE_INVALID');
@@ -205,18 +298,35 @@ export class GenieService {
         }
       }
 
-      const changed = updateConstraints(context.constraints, message);
-      if (changed.clarification) { await reply(changed.clarification); return; }
-      if (changed.changed) {
-        context.constraints = changed.constraints;
-        await this.conversations.saveContext(userId, conversationId, context);
-      }
       const preference = parsePersistentPreference(message);
       if (preference.clarification) { await reply(preference.clarification); return; }
       if (preference.input) {
-        await guard.call('update_preferences', preference.input);
-        await reply('I saved that preference for future conversations.');
+        const updated = await guard.call('update_preferences', preference.input);
+        if (!Object.entries(preference.input).every(([field, value]) => JSON.stringify(updated[field]) === JSON.stringify(value))) throw AppError.serviceUnavailable('Saved preferences could not be confirmed.', 'PREFERENCES_UNVERIFIED');
+        await reply('I saved those preferences for future conversations.');
         return;
+      }
+
+      if (isContextualCartEdit(message)) {
+        const cart = await guard.execute('view_cart', {}, crypto.randomUUID());
+        const items = Array.isArray(cart.items) ? cart.items as Array<{ dishId: string; name: string; quantity: number }> : [];
+        const edit = resolveCartEdit(message, items);
+        if (edit?.kind === 'clarify') { await reply('Which cart item do you mean? Please name the dish.'); return; }
+        if (edit) {
+          if (/\?|\b(?:can|could|would)\s+you\b/i.test(message)) {
+            context.pendingCartEdit = { kind: edit.kind, dishId: edit.dishId, quantity: edit.quantity, cartVersion: Number(cart.version), expiresAt: new Date(Date.now() + 300000).toISOString() };
+            await this.conversations.saveContext(userId, conversationId, context);
+            await reply(edit.kind === 'remove' ? 'Remove that cart item? Please say yes or no.' : `Change that cart item to quantity ${edit.quantity}? Please say yes or no.`);
+            return;
+          }
+          const result = await guard.execute(edit.kind === 'remove' ? 'remove_from_cart' : 'update_cart_item', edit.kind === 'remove' ? { dishId: edit.dishId } : { dishId: edit.dishId, quantity: edit.quantity }, crypto.randomUUID(), cart);
+          const item = (result.items as Array<{ dishId?: string; name?: string; quantity?: number }> | undefined)?.find((entry) => entry.dishId === edit.dishId);
+          if (edit.kind === 'remove' ? item !== undefined : !item || item.quantity !== edit.quantity) throw AppError.serviceUnavailable('Cart result could not be confirmed.', 'CART_RESULT_UNVERIFIED');
+          context.lastDishId = edit.kind === 'remove' ? null : edit.dishId;
+          await this.conversations.saveContext(userId, conversationId, context);
+          await reply(edit.kind === 'remove' || edit.quantity === 0 ? 'That dish was removed from your cart.' : `Updated ${item?.name ?? 'the dish'} to quantity ${edit.quantity}.`);
+          return;
+        }
       }
 
       const direct = directCartAction(context, message);
@@ -230,6 +340,13 @@ export class GenieService {
         if (!item || typeof item.quantity !== 'number' || (direct.kind === 'add' ? item.quantity < 1 : item.quantity !== direct.quantity)) throw AppError.serviceUnavailable('Cart result could not be confirmed.', 'CART_RESULT_UNVERIFIED');
         await this.conversations.saveContext(userId, conversationId, context);
         await reply(direct.kind === 'add' ? `${item.name ?? 'The dish'} has been added to your cart.` : `Updated ${item.name ?? 'the dish'} to quantity ${direct.quantity}.`);
+        return;
+      }
+
+      if (isExplicitCheckoutRequest(message)) {
+        const preview = await guard.execute('preview_order', {}, crypto.randomUUID());
+        outcome = 'approval_required';
+        await reply(`Order preview: INR ${String(preview.totalAmount)}${typeof preview.deliveryAddress === 'string' ? ` to ${preview.deliveryAddress}` : ''}. ${preview.destinationApproximate ? 'ETA uses the city-center approximation. ' : ''}Please confirm this address and order in a separate message to place it.`);
         return;
       }
 
@@ -261,17 +378,36 @@ export class GenieService {
           outputTokens = (outputTokens ?? 0) + (usage?.outputTokens ?? 0);
         },
       });
-      sink.merge(result.toUIMessageStream({ sendReasoning: false }));
+      const transactionalTurn = /\b(?:add|put|remove|delete|clear|update|change|set|increase|decrease|reduce|checkout|check out|place|buy|cancel|quantity|order now)\b/i.test(message);
+      if (!transactionalTurn) sink.merge(result.toUIMessageStream({ sendReasoning: false }));
       const answer = (await result.text).trim();
+      if (transactionalTurn) {
+        const pendingAfterModel = (context as ConversationContext).pending;
+        if (pendingAfterModel) {
+          outcome = 'approval_required';
+          await reply(`Order preview: INR ${pendingAfterModel.totalAmount}${context.destination ? ` to ${context.destination.deliveryAddress} (city-center ETA approximation)` : ''}. Please confirm in a separate message to place it.`);
+        } else if (verifiedCarts.length) {
+          await reply(`Your cart is updated. The current total is INR ${String(verifiedCarts.at(-1)?.totalAmount ?? 'unavailable')}.`);
+        } else if (verifiedOrders.length) {
+          const order = verifiedOrders.at(-1)!;
+          await reply(`Order ${String(order.id)} is now ${String(order.status).toLowerCase().replace(/_/g, ' ')}.`);
+        } else if (/\b(?:checkout|check out|place|buy)\b/i.test(message)) {
+          await reply('An order needs a current preview and your explicit approval in a separate message. Please review your cart and request a preview.');
+        } else {
+          await reply('I could not verify a cart or order change. Please check your cart or orders before trying again.');
+        }
+        await this.conversations.saveContext(userId, conversationId, context);
+        return;
+      }
       if (answer) {
         rememberPresentedDishes(context, answer);
-        await this.conversations.addMessage(userId, conversationId, 'assistant', { text: answer.slice(0, 10000) });
+        await this.conversations.addMessage(userId, conversationId, 'assistant', { text: answer.slice(0, 10000), calls: toolHistory, presentations });
         replied = true;
       }
       const resultingPending = (context as ConversationContext).pending;
       if (resultingPending) {
         outcome = 'approval_required';
-        await reply(`Order preview: INR ${resultingPending.totalAmount}. Please confirm in a separate message to place it.`);
+        await reply(`Order preview: INR ${resultingPending.totalAmount}${context.destination ? ` to ${context.destination.deliveryAddress} (city-center ETA approximation)` : ''}. Please confirm in a separate message to place it.`);
       } else if (!replied) {
         await reply('I could not complete that request. Please try again with a specific restaurant or dish.');
       }
@@ -283,12 +419,10 @@ export class GenieService {
       logger.warn('Genie execution failed.', { code: safe.code, userId, conversationId });
       if (!disconnect.aborted) {
         emit({ kind: 'execution_error', code: safe.code, data: { message: safe.message } });
-        sink.text(safe.message);
       }
     } finally {
       toolCalls = guard?.calls ?? toolCalls;
       violations = guard?.violations ?? violations;
-      if (toolHistory.length) await this.conversations.addMessage(userId, conversationId, 'tool', { calls: toolHistory }).catch(() => undefined);
       if (session) await session.close().catch(() => undefined);
       if (lease) await this.conversations.releaseUserLease(userId, lease).catch(() => undefined);
       clearTimeout(timer);

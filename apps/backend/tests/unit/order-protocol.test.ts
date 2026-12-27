@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- focused Prisma transaction test double */
 import type { PrismaClient } from '@prisma/client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { OrderService } from '../../src/modules/orders/orders.service.js';
 import type { CartService } from '../../src/modules/cart/cart.service.js';
 
@@ -29,9 +29,10 @@ function harness(totalAmount: string) {
     cartItem: { deleteMany: async () => ({ count: 1 }) },
   };
   const db = { cart: { findUnique: async () => ({ ...cart }) }, $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
-  const cartService = { summary: async () => ({ id: cart.id, version: cart.version, restaurant: { id: 'R001', name: 'Test restaurant', city: 'Bengaluru', isOpen: true }, items: [{ id: 'item-id', dishId: 'D0001', name: 'Test dish', quantity: 1, unitPrice: totalAmount, subtotal: totalAmount, issues: [] }], totalAmount, eta: { distanceKm: 1, preparationMinutes: 10, travelMinutes: 3, estimatedDeliveryMinutes: 13 }, issues: [], defaultBudget: null }) } as unknown as CartService;
+  const summary = vi.fn(async () => ({ id: cart.id, version: cart.version, restaurant: { id: 'R001', name: 'Test restaurant', city: 'Bengaluru', isOpen: true }, items: [{ id: 'item-id', dishId: 'D0001', name: 'Test dish', quantity: 1, unitPrice: totalAmount, subtotal: totalAmount, issues: [] }], totalAmount, eta: { distanceKm: 1, preparationMinutes: 10, travelMinutes: 3, estimatedDeliveryMinutes: 13 }, issues: [], defaultBudget: null }));
+  const cartService = { summary } as unknown as CartService;
   const service = new OrderService(db, cartService, { acceptedSeconds: 15, preparingSeconds: 30, outForDeliverySeconds: 90, deliveredSeconds: 150 }, () => clock);
-  return { service, userId, cart, profile, confirmations, orders, advance: (milliseconds: number) => { clock = new Date(clock.getTime() + milliseconds); } };
+  return { service, userId, cart, profile, confirmations, orders, summary, advance: (milliseconds: number) => { clock = new Date(clock.getTime() + milliseconds); } };
 }
 
 async function errorCode(work: () => Promise<unknown>): Promise<string> {
@@ -40,6 +41,19 @@ async function errorCode(work: () => Promise<unknown>): Promise<string> {
 }
 
 describe('order preview and confirmation protocol (mocked persistence)', () => {
+  it('locks a temporary delivery address into preview and revalidates it at placement without changing the profile', async () => {
+    const h = harness('184.00');
+    const destination = { city: 'Delhi' as const, deliveryAddress: '24 Connaught Place, New Delhi' };
+    const preview = await h.service.preview(h.userId, { destination });
+    expect(preview.deliveryAddress).toBe(destination.deliveryAddress);
+    expect(preview.destinationApproximate).toBe(true);
+    expect(h.summary).toHaveBeenCalledWith(expect.anything(), h.userId, h.cart.id, expect.anything(), undefined, destination);
+    const snapshot = h.confirmations.get(preview.confirmationId)?.snapshot;
+    expect(snapshot).toMatchObject({ deliveryAddress: destination.deliveryAddress, destination, profile: { city: 'Delhi', latitude: null, longitude: null } });
+    const placed = await h.service.place(h.userId, { confirmationId: preview.confirmationId, approval: 'PLACE_ORDER' });
+    expect(placed.order.deliveryAddress).toBe(destination.deliveryAddress);
+    expect(h.profile.deliveryAddress).toBe('Test address, Bengaluru');
+  });
   it('does not create an order on preview and places exactly INR 2000 without extra approval', async () => {
     const h = harness('2000.00');
     const preview = await h.service.preview(h.userId, {});

@@ -26,7 +26,7 @@ export class ConversationsService {
     const row = await this.prisma.conversation.findFirst({ where: { id, userId }, include: { messages: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 20 } } });
     if (!row) throw AppError.notFound('Conversation not found.', 'CONVERSATION_NOT_FOUND');
     const context = parseContext(row.context);
-    return { ...this.summary(row), constraints: context.constraints, pendingApproval: context.pending ? { state: context.pending.state, expiresAt: context.pending.expiresAt, totalAmount: context.pending.totalAmount } : null, messages: row.messages.reverse().map((message) => ({ id: message.id, role: message.role, content: message.content, createdAt: message.createdAt.toISOString() })) };
+    return { ...this.summary(row), constraints: context.constraints, destination: context.destination, pendingApproval: context.pending ? { state: context.pending.state, expiresAt: context.pending.expiresAt, totalAmount: context.pending.totalAmount } : null, messages: row.messages.reverse().map((message) => ({ id: message.id, role: message.role, content: message.content, createdAt: message.createdAt.toISOString() })) };
   }
 
   async load(userId: string, id: string, messageLimit: number) {
@@ -50,6 +50,13 @@ export class ConversationsService {
     const exists = await this.prisma.conversation.findFirst({ where: { id, userId }, select: { id: true } });
     if (!exists) throw AppError.notFound('Conversation not found.', 'CONVERSATION_NOT_FOUND');
     await this.prisma.conversationMessage.create({ data: { conversationId: id, role, content: content as Prisma.InputJsonValue } });
+  }
+
+  async titleFromFirstRequest(userId: string, id: string, message: string): Promise<void> {
+    const request = message.replace(/\s+/g, ' ').trim();
+    if (request.length < 8 || /^(?:hello|hi|hey|thanks|thank you)[.!? ]*$/i.test(request)) return;
+    const title = request.length > 60 ? `${request.slice(0, 57).trimEnd()}…` : request;
+    await this.prisma.conversation.updateMany({ where: { id, userId, title: 'New conversation' }, data: { title } });
   }
 
   async acquireUserLease(userId: string, durationMs: number): Promise<string> {

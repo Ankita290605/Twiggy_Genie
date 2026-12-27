@@ -9,14 +9,24 @@ import { useWorkspace } from '../../providers/WorkspaceProvider';
 import { CatalogueCards } from '../restaurants/CatalogueCards';
 import { ToolActivity } from './ToolActivity';
 import { Welcome } from './Welcome';
+import type { Dish, GenieEvent, Restaurant } from '../../lib/types';
 
 function Markdown({ text }: { text: string }) {
   return <div className="message-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => href?.startsWith('https://') ? <a href={href} target="_blank" rel="noreferrer noopener">{children}</a> : <span>{children}</span> }}>{text}</ReactMarkdown></div>;
 }
 
+function CatalogueParts({ events, historical = false }: { events: GenieEvent[]; historical?: boolean }) {
+  const seen = new Set<string>();
+  return <>{events.filter((event) => {
+    if (event.kind !== 'catalogue' || !event.data || !event.toolCallId || seen.has(event.toolCallId)) return false;
+    seen.add(event.toolCallId);
+    return true;
+  }).map((event) => <CatalogueCards key={event.toolCallId} historical={historical} restaurants={(event.data?.restaurants as Restaurant[] | undefined) ?? []} dishes={(event.data?.dishes as Dish[] | undefined) ?? []} />)}</>;
+}
+
 export function GenieWorkspace() {
   const { session } = useAuth();
-  const { activeId, liveTurn, sendMessage, stop, catalogue, setCartOpen } = useWorkspace();
+  const { activeId, liveTurn, sendMessage, stop, setCartOpen } = useWorkspace();
   const conversation = useQuery({ queryKey: queryKeys.conversation(activeId ?? ''), queryFn: () => api.conversation(activeId!), enabled: Boolean(activeId), staleTime: 5000 });
   const cart = useQuery({ queryKey: queryKeys.cart, queryFn: api.cart, staleTime: 20000 });
   const [draft, setDraft] = useState('');
@@ -25,11 +35,11 @@ export function GenieWorkspace() {
   const pinned = useRef(true);
   const messages = conversation.data?.conversation.messages ?? [];
   const hasConversation = messages.some((item) => item.role === 'user' || item.role === 'assistant') || Boolean(liveTurn);
-  useEffect(() => { if (hasConversation && pinned.current && scroll.current) scroll.current.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' }); }, [hasConversation, messages.length, liveTurn?.assistantText, liveTurn?.events.length, catalogue]);
+  useEffect(() => { if (hasConversation && pinned.current && scroll.current) scroll.current.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' }); }, [hasConversation, messages.length, liveTurn?.assistantText, liveTurn?.events.length]);
   const submit = (event?: FormEvent) => { event?.preventDefault(); const value = draft.trim(); if (!value || liveTurn?.busy) return; setDraft(''); if (textarea.current) textarea.current.style.height = '40px'; pinned.current = true; void sendMessage(value); };
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit(); } };
   const latestUser = [...messages].reverse().find((item) => item.role === 'user');
-  const showLocalUser = Boolean(liveTurn && (latestUser?.content.text !== liveTurn.userText || liveTurn.busy));
+  const showLocalUser = Boolean(liveTurn && (latestUser?.content.text !== liveTurn.userText || (latestUser?.createdAt ?? '') < liveTurn.startedAt));
   const count = cart.data?.items.reduce((total, item) => total + item.quantity, 0) ?? 0;
   return <div className="flex min-h-0 flex-1 flex-col">
     <div ref={scroll} className="workspace-scroll" onScroll={(event) => { const node = event.currentTarget; pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 130; }}>
@@ -39,11 +49,10 @@ export function GenieWorkspace() {
         {conversation.isError && <p role="alert" className="mb-4 rounded-lg bg-error/10 p-3 text-sm text-error">This conversation could not be loaded. Try switching away and back.</p>}
         <div className="space-y-6">{messages.map((item) => item.role === 'tool' ? <ToolActivity key={item.id} events={item.content.calls ?? []} /> : item.content.text ? <div key={item.id} className={`flex gap-3 ${item.role === 'user' ? 'justify-end' : ''}`}>
           {item.role === 'assistant' && <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-action text-white"><Sparkles size={15} /></span>}
-          <div className={`${item.role === 'user' ? 'max-w-[82%] rounded-2xl rounded-br-sm bg-user px-4 py-3 text-ink' : 'min-w-0 max-w-[90%] py-1'} text-sm`}><Markdown text={item.content.text} /></div>
+          <div className={`${item.role === 'user' ? 'max-w-[82%] rounded-2xl rounded-br-sm bg-user px-4 py-3 text-ink' : 'min-w-0 max-w-[90%] py-1'} text-sm`}><Markdown text={item.content.text} />{item.role === 'assistant' && <><ToolActivity events={item.content.calls ?? []} /><CatalogueParts historical events={(item.content.presentations ?? []).map((part) => ({ kind: part.kind, toolCallId: part.toolCallId, data: part.data }))} /></>}</div>
         </div> : null)}
         {showLocalUser && liveTurn && <div className="flex justify-end"><div className="max-w-[82%] rounded-2xl rounded-br-sm bg-user px-4 py-3 text-sm">{liveTurn.userText}</div></div>}
-        {liveTurn && <div className="flex gap-3"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-action text-white"><Sparkles size={15} /></span><div className="min-w-0 flex-1">{liveTurn.assistantText ? <div className="text-sm"><Markdown text={liveTurn.assistantText} /></div> : liveTurn.busy && <p className="flex items-center gap-2 py-2 text-sm text-muted"><span className="size-2 animate-pulse rounded-full bg-action" /> Genie is working on it…</p>}<ToolActivity events={liveTurn.events} />{liveTurn.error && <p role="alert" className="rounded-lg bg-error/10 p-3 text-sm text-error">{liveTurn.error}</p>}</div></div>}
-        {catalogue && <div className="ml-0 sm:ml-11"><CatalogueCards restaurants={catalogue.restaurants} dishes={catalogue.dishes} /></div>}
+        {liveTurn && <div className="flex gap-3"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-action text-white"><Sparkles size={15} /></span><div className="min-w-0 flex-1">{liveTurn.assistantText ? <div className="text-sm"><Markdown text={liveTurn.assistantText} /></div> : liveTurn.busy && <p className="flex items-center gap-2 py-2 text-sm text-muted"><span className="size-2 animate-pulse rounded-full bg-action" /> Genie is working on it…</p>}<ToolActivity events={liveTurn.events} /><CatalogueParts events={liveTurn.events} />{liveTurn.error && <p role="alert" className="rounded-lg bg-error/10 p-3 text-sm text-error">{liveTurn.error}</p>}</div></div>}
         {conversation.data?.conversation.pendingApproval && !liveTurn?.busy && <div className="ml-0 rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm sm:ml-11"><p className="font-semibold text-warning">Checkout approval pending</p><p className="mt-1 text-muted">A preview for ₹{conversation.data.conversation.pendingApproval.totalAmount} is waiting. If you closed it, ask Genie to cancel checkout and request a fresh preview before approving.</p></div>}
         </div>
       </div>}

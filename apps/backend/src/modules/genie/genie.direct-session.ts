@@ -18,14 +18,20 @@ export class GenieDirectSession {
         const { description: _untrustedDescription, ...restaurant } = found.restaurant;
         return { ...found, restaurant };
       }
-      case 'view_cart': viewInput.parse(args); return cart.get(this.userId);
-      case 'add_to_cart': return cart.add(this.userId, addInput.parse(args));
-      case 'update_cart_item': {
-        const { dishId, quantity } = updateInput.parse(args);
-        return cart.setQuantity(this.userId, dishId, quantity);
+      case 'view_cart': return cart.get(this.userId, viewInput.parse(args).destination);
+      case 'add_to_cart': {
+        const { destination, ...input } = addInput.parse(args);
+        return cart.add(this.userId, input, destination);
       }
-      case 'remove_from_cart': return cart.remove(this.userId, removeInput.parse(args).dishId);
-      case 'clear_cart': viewInput.parse(args); return cart.clear(this.userId);
+      case 'update_cart_item': {
+        const { dishId, quantity, destination } = updateInput.parse(args);
+        return cart.setQuantity(this.userId, dishId, quantity, destination);
+      }
+      case 'remove_from_cart': {
+        const { dishId, destination } = removeInput.parse(args);
+        return cart.remove(this.userId, dishId, destination);
+      }
+      case 'clear_cart': return cart.clear(this.userId, viewInput.parse(args).destination);
       case 'preview_order': return orders.preview(this.userId, previewInput.parse(args));
       default: throw AppError.badRequest('This action requires the authenticated MCP workflow.', undefined, 'DIRECT_TOOL_UNAVAILABLE');
     }

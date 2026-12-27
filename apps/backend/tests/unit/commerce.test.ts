@@ -1,8 +1,10 @@
 import { Prisma, type Dish, type Restaurant, type UserProfile } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import { EtaService } from '../../src/modules/commerce/eta.service.js';
+import { profileAtDestination } from '../../src/modules/commerce/destination.js';
 import { dishIssues } from '../../src/modules/commerce/safety.js';
 import { MenuService } from '../../src/modules/restaurants/restaurants.service.js';
+import { CartService } from '../../src/modules/cart/cart.service.js';
 import { nextTransition } from '../../src/modules/orders/order-simulator.js';
 import { addCartItemSchema, updateCartItemSchema } from '../../src/modules/cart/cart.schemas.js';
 
@@ -20,6 +22,26 @@ describe('commerce safety and ETA', () => {
     const farther = new EtaService(20).calculate(profile, { lat: new Prisma.Decimal('13.071600'), lng: restaurant.lng }, 12);
     expect(farther.distanceKm).toBeGreaterThan(11);
     expect(farther.travelMinutes).toBeGreaterThan(30);
+  });
+  it('uses saved coordinates until a validated temporary city destination is supplied', async () => {
+    const eta = new EtaService(20);
+    const saved = { ...profile, city: 'Bengaluru', latitude: new Prisma.Decimal('12.971600'), longitude: new Prisma.Decimal('77.594600'), deliveryAddress: '14 MG Road, Bengaluru' } as UserProfile;
+    const destination = { city: 'Delhi' as const, deliveryAddress: '24 Connaught Place, New Delhi' };
+    expect(eta.calculate(saved, restaurant, 12).distanceKm).toBe(0);
+    const temporary = profileAtDestination(saved, destination);
+    expect(temporary.latitude).toBeNull();
+    expect(temporary.longitude).toBeNull();
+    expect(temporary.deliveryAddress).toBe(destination.deliveryAddress);
+    expect(saved.deliveryAddress).toBe('14 MG Road, Bengaluru');
+    expect(eta.calculate(temporary, restaurant, 12).distanceKm).toBeGreaterThan(1000);
+    const menu = new MenuService({} as never, eta);
+    expect(menu.filterDishes([dish()], saved, restaurant, { ...filters, destination })[0]?.eta.distanceKm).toBeGreaterThan(1000);
+    const cart = new CartService({} as never, eta);
+    const loaded = { id: 'cart-1', userId: 'user-1', restaurant: { ...restaurant, name: 'Test restaurant' }, items: [{ id: 'item-1', dishId: 'D0001', quantity: 1, dish: dish() }] };
+    const view = await cart.summary({} as never, 'user-1', loaded.id, saved, loaded as never, destination);
+    expect(view.eta?.distanceKm).toBeGreaterThan(1000);
+    expect(view.deliveryAddress).toBe(destination.deliveryAddress);
+    expect(view.destinationApproximate).toBe(true);
   });
   it('rejects invalid speed and missing location', () => {
     expect(() => new EtaService(0)).toThrow();
@@ -43,6 +65,20 @@ describe('commerce safety and ETA', () => {
     const selected = menu.filterDishes([dish(), dish({ id: 'D0002', price: new Prisma.Decimal('400.00') })], profile, restaurant, { ...filters, maxPrice: 200, spiceLevel: 0, minRating: 4, search: 'safe', maxEtaMinutes: 12 });
     expect(selected.map((item) => item.id)).toEqual(['D0001']);
     expect(menu.filterDishes([dish()], profile, { ...restaurant, isOpen: false } as Restaurant, filters)[0]?.available).toBe(false);
+  });
+  it('ranks eligible dishes by saved spice preference without making it a hard safety filter', () => {
+    const menu = new MenuService({} as never, new EtaService());
+    const preferred = { ...profile, preferredSpiceLevel: 5 } as UserProfile;
+    const ranked = menu.filterDishes([dish({ id: 'D0001', spiceLevel: 2 }), dish({ id: 'D0002', spiceLevel: 5 }), dish({ id: 'D0003', spiceLevel: 4 })], preferred, restaurant, filters);
+    expect(ranked.map((item) => item.id)).toEqual(['D0002', 'D0003', 'D0001']);
+    expect(menu.filterDishes([dish({ spiceLevel: 2 })], preferred, restaurant, filters)).toHaveLength(1);
+    expect(menu.filterDishes([dish({ spiceLevel: 2 })], preferred, restaurant, { ...filters, spiceLevel: 5 })).toHaveLength(0);
+  });
+  it('prioritizes the saved budget as a soft preference unless a temporary price filter is explicit', () => {
+    const menu = new MenuService({} as never, new EtaService());
+    const options = [dish({ id: 'D0001', price: new Prisma.Decimal('400.00') }), dish({ id: 'D0002', price: new Prisma.Decimal('200.00') })];
+    expect(menu.filterDishes(options, profile, restaurant, filters).map((item) => item.id)).toEqual(['D0002', 'D0001']);
+    expect(menu.filterDishes(options, profile, restaurant, { ...filters, budget: 500 }).map((item) => item.id)).toEqual(['D0001', 'D0002']);
   });
   it('rejects invalid quantities and accepts zero only for update', () => {
     expect(addCartItemSchema.safeParse({ dishId: 'D0001', quantity: 0 }).success).toBe(false);

@@ -6,7 +6,7 @@ import { Dialog } from '../../components/ui/Dialog';
 import { FoodCard } from './FoodCard';
 import { RestaurantCard } from './RestaurantCard';
 
-export function CatalogueCards({ dishes, restaurants }: { dishes: Dish[]; restaurants: Restaurant[] }) {
+export function CatalogueCards({ dishes, restaurants, historical = false }: { dishes: Dish[]; restaurants: Restaurant[]; historical?: boolean }) {
   const { action, actionBusy, setMenuId, sendMessage } = useWorkspace();
   const [replace, setReplace] = useState<Dish | null>(null);
   const [error, setError] = useState('');
@@ -19,7 +19,7 @@ export function CatalogueCards({ dishes, restaurants }: { dishes: Dish[]; restau
     }
   };
   return <div className="space-y-5">
-    {restaurants.length > 0 && <section><div className="mb-2 flex items-center justify-between"><h3 className="overline text-muted">Restaurants from the catalogue</h3><span className="text-[11px] text-muted">Live data</span></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{restaurants.slice(0, 6).map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} onMenu={setMenuId} onAsk={(value) => void sendMessage(`Show me the menu at ${value.name}.`)} />)}</div></section>}
+    {restaurants.length > 0 && <section><div className="mb-2 flex items-center justify-between"><h3 className="overline text-muted">Restaurants from the catalogue</h3><span className="text-[11px] text-muted">{historical ? 'Earlier recommendation' : 'Live catalogue result'}</span></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{restaurants.slice(0, 6).map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} onMenu={setMenuId} onAsk={(value) => void sendMessage(`Show me the menu at ${value.name}.`)} />)}</div></section>}
     {dishes.length > 0 && <section><div className="mb-2 flex items-center justify-between"><h3 className="overline text-muted">Food worth exploring</h3><span className="text-[11px] text-muted">Prices checked when you add</span></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{dishes.slice(0, 9).map((dish) => <FoodCard key={dish.id} dish={dish} busy={actionBusy} onAdd={(value) => void add(value)} />)}</div></section>}
     {error && <p role="alert" className="text-sm text-error">{error}</p>}
     <Dialog open={Boolean(replace)} onClose={() => setReplace(null)} title="Replace your cart?">

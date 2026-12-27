@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import { moneySchema } from '../../shared/validators/domain.validators.js';
+import { destinationOverrideSchema } from '../commerce/destination.js';
 
 export const previewSchema = z.object({
   maxTotal: moneySchema.optional(),
   maxEtaMinutes: z.number().int().min(1).max(600).optional(),
+  destination: destinationOverrideSchema.optional(),
 }).strict();
 export const placeOrderSchema = z.object({
   confirmationId: z.string().uuid(),

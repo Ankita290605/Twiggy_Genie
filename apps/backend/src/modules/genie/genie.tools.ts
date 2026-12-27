@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { AppError } from '../../shared/errors/app-error.js';
 import type { GenieMcpSession, GenieMcpToolName } from './genie.mcp-client.js';
 import type { ConversationContext } from './genie.schemas.js';
@@ -67,11 +68,11 @@ export class GenieToolGuard {
   ) {
     const negated = /\b(?:do not|don't|never|not|avoid|without)\s+(?:want to\s+)?(?:add|put|include|order|buy|replace|switch|cancel|remove|delete|clear|empty|update|change|set|make)\b/i.test(userText);
     this.replaceApproved = !negated && /\b(?:replace (?:my |the )?cart|switch restaurants?)\b/i.test(userText);
-    this.checkoutRequested = !negated && /\b(?:checkout|check out|place (?:my |the )?order|order (?:it|this|now)|buy (?:it|this)|ready to order)\b/i.test(userText);
+    this.checkoutRequested = !negated && /\b(?:checkout|check out|preview (?:my |the )?order|(?:show (?:me )?(?:my |the )?(?:order )?preview)|place (?:my |the |an )?order|order (?:it|this|now)|buy (?:it|this)|ready to order)\b/i.test(userText);
     this.cancelRequested = !negated && /\b(?:cancel (?:my |the )?order)\b/i.test(userText);
     this.removeRequested = !negated && /\b(?:remove|delete|clear|empty|make it zero)\b/i.test(userText);
     this.addRequested = !negated && /\b(?:add|put|include|order|buy)\b/i.test(userText);
-    this.updateRequested = !negated && /\b(?:make it|change|update|set|increase|decrease|quantity|more|less)\b/i.test(userText);
+    this.updateRequested = !negated && /\b(?:make it|change|update|set|increase|decrease|reduce|lower|raise|quantity|more|less|only need|need just|just need)\b/i.test(userText);
   }
 
   private violation(code: string, message: string): never {
@@ -79,7 +80,16 @@ export class GenieToolGuard {
     throw AppError.conflict(message, code);
   }
 
-  async call(name: GenieMcpToolName, args: Record<string, unknown> = {}, toolCallId: string = crypto.randomUUID()): Promise<Record<string, unknown>> {
+  private enforceBudget(total: Prisma.Decimal): void {
+    const budget = this.context.constraints.maxBudget;
+    if (budget === null || !total.gt(budget)) return;
+    this.violations++;
+    throw new AppError(409, 'BUDGET_EXCEEDED', 'The combined cart would exceed the active budget.', {
+      proposedTotal: total.toFixed(2), budget: new Prisma.Decimal(budget).toFixed(2), overBy: total.minus(budget).toFixed(2),
+    });
+  }
+
+  async call(name: GenieMcpToolName, args: Record<string, unknown> = {}, toolCallId: string = crypto.randomUUID(), present = true): Promise<Record<string, unknown>> {
     if (this.calls >= this.maxCalls) this.violation('GENIE_TOOL_LIMIT', 'This turn reached its tool-call limit. Please continue in another message.');
     this.calls++;
     const startedAt = performance.now();
@@ -88,7 +98,7 @@ export class GenieToolGuard {
       const result = await this.session.call(name, args, this.signal);
       rememberToolReferences(this.context, name, result);
       this.emit({ kind: 'tool_result', toolCallId, tool: name, data: { success: true, durationMs: Math.round((performance.now() - startedAt) * 100) / 100 } });
-      const catalogue = cataloguePresentation(name, result);
+      const catalogue = present ? cataloguePresentation(name, result) : null;
       if (catalogue) this.emit({ kind: 'catalogue', toolCallId, tool: name, data: catalogue });
       return result;
     } catch (error) {
@@ -100,19 +110,44 @@ export class GenieToolGuard {
 
   private filters() {
     const c = this.context.constraints;
-    return { ...(c.diet ? { diet: c.diet } : {}), ...(c.allergens.length ? { allergens: c.allergens } : {}), ...(c.maxBudget !== null ? { budget: c.maxBudget } : {}), ...(c.maxEtaMinutes !== null ? { maxEtaMinutes: c.maxEtaMinutes } : {}), ...(c.spiceLevel !== null ? { spiceLevel: c.spiceLevel } : {}) };
+    return { ...(c.diet ? { diet: c.diet } : {}), ...(c.allergens.length ? { allergens: c.allergens } : {}), ...(c.maxBudget !== null ? { budget: c.maxBudget } : {}), ...(c.maxEtaMinutes !== null ? { maxEtaMinutes: c.maxEtaMinutes } : {}), ...(c.spiceLevel !== null ? { spiceLevel: c.spiceLevel } : {}), ...this.destinationArgs() };
   }
+
+  private destinationArgs() { return this.context.destination ? { destination: this.context.destination } : {}; }
 
   private cartResult(result: Record<string, unknown>) {
     this.emit({ kind: 'cart_updated', data: { cart: result } });
     return result;
   }
 
-  async execute(name: ModelToolName, proposed: Record<string, unknown>, toolCallId: string): Promise<Record<string, unknown>> {
+  /** Stored profile checks run in commerce; these extra conversation limits remain server-owned. */
+  async validateCartRestrictions(cart: Record<string, unknown>): Promise<void> {
+    const { diet, allergens } = this.context.constraints;
+    if (!diet && !allergens.length) return;
+    const items = Array.isArray(cart.items) ? cart.items as Array<{ dishId?: unknown }> : [];
+    if (!items.length) return;
+    const restaurant = cart.restaurant as { id?: unknown } | null;
+    const restrictions = { ...(diet ? { diet } : {}), ...(allergens.length ? { allergens } : {}), ...this.destinationArgs() };
+    if (typeof restaurant?.id === 'string' && items.length <= 50) {
+      const menu = await this.call('get_menu', { restaurantId: restaurant.id, ...restrictions, limit: 50 }, undefined, false);
+      if (menu.hasMore !== true) {
+        const allowed = new Set((Array.isArray(menu.items) ? menu.items : []).flatMap((dish) => dish && typeof dish === 'object' && typeof (dish as { id?: unknown }).id === 'string' ? [(dish as { id: string }).id] : []));
+        if (items.some((item) => typeof item.dishId !== 'string' || !allowed.has(item.dishId))) this.violation('DISH_INCOMPATIBLE', 'A cart item conflicts with your active food restrictions. Remove it before checkout.');
+        return;
+      }
+    }
+    for (const item of items) {
+      if (typeof item.dishId !== 'string') this.violation('CART_ITEM_INVALID', 'A cart item could not be verified.');
+      const result = await this.call('get_menu', { dishId: item.dishId, ...restrictions }, undefined, false);
+      if (!Array.isArray(result.items) || !result.items.some((dish) => dish && typeof dish === 'object' && (dish as { id?: unknown }).id === item.dishId)) this.violation('DISH_INCOMPATIBLE', 'A cart item conflicts with your active food restrictions. Remove it before checkout.');
+    }
+  }
+
+  async execute(name: ModelToolName, proposed: Record<string, unknown>, toolCallId: string, currentCart?: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (this.context.pending && ['add_to_cart', 'update_cart_item', 'remove_from_cart', 'clear_cart', 'preview_order'].includes(name)) this.violation('CHECKOUT_PENDING', 'Resolve or cancel the pending checkout before changing the cart.');
     const c = this.context.constraints;
     switch (name) {
-      case 'search_restaurants': return modelCatalogue(await this.call(name, { ...proposed, ...this.filters(), ...(c.cuisine ? { cuisine: c.cuisine } : {}), limit: Math.min(Number(proposed.limit ?? 10), 10) }, toolCallId)) as Record<string, unknown>;
+      case 'search_restaurants': return modelCatalogue(await this.call(name, { ...proposed, ...this.filters(), ...(this.context.destination ? { city: this.context.destination.city } : {}), ...(c.cuisine ? { cuisine: c.cuisine } : {}), limit: Math.min(Number(proposed.limit ?? 10), 10) }, toolCallId)) as Record<string, unknown>;
       case 'get_menu': {
         const restaurantId = proposed.restaurantId ?? (proposed.dishId ? undefined : this.context.lastRestaurantId);
         if (!restaurantId && !proposed.dishId) this.violation('RESTAURANT_REQUIRED', 'Choose a restaurant before requesting its menu.');
@@ -121,14 +156,14 @@ export class GenieToolGuard {
         if (restaurant?.id) this.context.lastRestaurantId = restaurant.id;
         return modelCatalogue(result) as Record<string, unknown>;
       }
-      case 'view_cart': return this.call(name, {}, toolCallId);
+      case 'view_cart': return this.call(name, this.destinationArgs(), toolCallId);
       case 'get_preferences': return this.call(name, {}, toolCallId);
       case 'add_to_cart': return this.add(proposed, toolCallId);
-      case 'update_cart_item': return this.update(proposed, toolCallId);
+      case 'update_cart_item': return this.update(proposed, toolCallId, currentCart);
       case 'remove_from_cart':
       case 'clear_cart': {
         if (!this.removeRequested) this.violation('USER_INTENT_REQUIRED', 'Ask the user before removing cart contents.');
-        return this.cartResult(await this.call(name, name === 'clear_cart' ? {} : { dishId: proposed.dishId }, toolCallId));
+        return this.cartResult(await this.call(name, name === 'clear_cart' ? this.destinationArgs() : { dishId: proposed.dishId, ...this.destinationArgs() }, toolCallId));
       }
       case 'preview_order': return this.preview(toolCallId);
       case 'track_order': {
@@ -140,7 +175,9 @@ export class GenieToolGuard {
         if (!this.cancelRequested) this.violation('USER_INTENT_REQUIRED', 'Ask the user before cancelling an order.');
         const orderId = proposed.orderId ?? this.context.lastOrderId;
         if (!orderId) this.violation('ORDER_REQUIRED', 'Choose an order to cancel.');
-        return this.call(name, { ...proposed, orderId }, toolCallId);
+        const result = await this.call(name, { ...proposed, orderId }, toolCallId);
+        this.emit({ kind: 'order_updated', data: { order: result } });
+        return result;
       }
     }
   }
@@ -152,44 +189,48 @@ export class GenieToolGuard {
     const dishId = resolved.kind === 'dish' ? resolved.dishId : proposed.dishId;
     const quantity = Number(proposed.quantity ?? 1);
     if (typeof dishId !== 'string' || !/^D\d{4,}$/.test(dishId) || !Number.isInteger(quantity) || quantity < 1 || quantity > 99) this.violation('INVALID_CART_ITEM', 'Choose a valid dish and quantity.');
-    const menu = await this.call('get_menu', { dishId, ...this.filters() });
+    const menu = await this.call('get_menu', { dishId, ...this.filters() }, undefined, false);
     const dish = (menu.items as Array<{ id: string; restaurantId: string; price: string; available: boolean; eta: { estimatedDeliveryMinutes: number; preparationMinutes: number; travelMinutes: number } }> | undefined)?.find((item) => item.id === dishId);
     if (!dish?.available) this.violation('DISH_INCOMPATIBLE', 'The dish is unavailable or conflicts with your active constraints.');
-    const cart = await this.call('view_cart');
+    const cart = await this.call('view_cart', this.destinationArgs());
     const restaurant = cart.restaurant as { id: string } | null;
     const replacing = Boolean(restaurant && restaurant.id !== dish.restaurantId);
     if (replacing && (!this.replaceApproved || proposed.replaceCart !== true)) this.violation('CART_RESTAURANT_CONFLICT', 'Ask explicitly before replacing a cart from another restaurant.');
-    const futureTotal = (replacing ? 0 : Number(cart.totalAmount)) + Number(dish.price) * quantity;
-    if (this.context.constraints.maxBudget !== null && futureTotal > this.context.constraints.maxBudget + 0.00001) this.violation('BUDGET_EXCEEDED', 'The combined cart would exceed the active budget.');
+    const futureTotal = new Prisma.Decimal(replacing ? '0.00' : String(cart.totalAmount)).plus(new Prisma.Decimal(dish.price).mul(quantity));
+    this.enforceBudget(futureTotal);
     const currentEta = replacing ? null : cart.eta as { preparationMinutes: number; travelMinutes: number } | null;
     const futureEta = currentEta ? Math.max(currentEta.preparationMinutes, dish.eta.preparationMinutes) + currentEta.travelMinutes : dish.eta.estimatedDeliveryMinutes;
     if (this.context.constraints.maxEtaMinutes !== null && futureEta > this.context.constraints.maxEtaMinutes) this.violation('ETA_EXCEEDED', 'The combined cart would exceed the delivery-time limit.');
-    const result = await this.call('add_to_cart', { dishId, quantity, replaceCart: replacing && this.replaceApproved }, toolCallId);
+    const result = await this.call('add_to_cart', { dishId, quantity, replaceCart: replacing && this.replaceApproved, ...this.destinationArgs() }, toolCallId);
     this.context.lastDishId = dishId;
     this.context.lastRestaurantId = dish.restaurantId;
     return this.cartResult(result);
   }
 
-  private async update(proposed: Record<string, unknown>, toolCallId: string) {
+  private async update(proposed: Record<string, unknown>, toolCallId: string, currentCart?: Record<string, unknown>) {
     if (!this.updateRequested) this.violation('USER_INTENT_REQUIRED', 'Ask the user before changing cart quantities.');
     const dishId = proposed.dishId ?? this.context.lastDishId;
     const quantity = Number(proposed.quantity);
     if (typeof dishId !== 'string' || !/^D\d{4,}$/.test(dishId) || !Number.isInteger(quantity) || quantity < 0 || quantity > 99) this.violation('INVALID_CART_ITEM', 'Choose a valid dish and quantity from 0 to 99.');
-    if (quantity === 0 && !this.removeRequested) this.violation('USER_INTENT_REQUIRED', 'Ask the user before removing an item from the cart.');
-    const cart = await this.call('view_cart');
+    if (quantity === 0 && !this.removeRequested && !/\b(?:reduce|decrease|lower|only need|need just|just need)\b/i.test(this.userText)) this.violation('USER_INTENT_REQUIRED', 'Ask the user before removing an item from the cart.');
+    // Contextual edits already read this user's cart to resolve the referent.
+    // Commerce still revalidates and commits the mutation atomically.
+    const cart = currentCart ?? await this.call('view_cart', this.destinationArgs());
     if (/\b(?:it|that|this)\b/i.test(this.userText) && !/\b(?:dish|item)\s+\w+/i.test(this.userText) && (cart.items as unknown[] | undefined)?.length !== 1) this.violation('DISH_REFERENCE_AMBIGUOUS', 'Which cart item do you mean?');
     const item = (cart.items as Array<{ dishId: string; quantity: number; unitPrice: string }> | undefined)?.find((entry) => entry.dishId === dishId);
     if (!item) this.violation('CART_ITEM_NOT_FOUND', 'That dish is not in the cart.');
-    const futureTotal = Number(cart.totalAmount) + (quantity - item.quantity) * Number(item.unitPrice);
-    if (this.context.constraints.maxBudget !== null && futureTotal > this.context.constraints.maxBudget + 0.00001) this.violation('BUDGET_EXCEEDED', 'The combined cart would exceed the active budget.');
-    return this.cartResult(await this.call('update_cart_item', { dishId, quantity }, toolCallId));
+    if (quantity > item.quantity) await this.validateCartRestrictions(cart);
+    const futureTotal = new Prisma.Decimal(String(cart.totalAmount)).plus(new Prisma.Decimal(item.unitPrice).mul(quantity - item.quantity));
+    this.enforceBudget(futureTotal);
+    return this.cartResult(await this.call('update_cart_item', { dishId, quantity, ...this.destinationArgs() }, toolCallId));
   }
 
   private async preview(toolCallId: string) {
     if (!this.checkoutRequested) this.violation('USER_INTENT_REQUIRED', 'Ask the user before beginning checkout.');
     const c = this.context.constraints;
+    await this.validateCartRestrictions(await this.call('view_cart', this.destinationArgs()));
     // The commerce preview re-reads the locked cart and enforces these limits atomically.
-    const args = { ...(c.maxBudget !== null ? { maxTotal: c.maxBudget } : {}), ...(c.maxEtaMinutes !== null ? { maxEtaMinutes: c.maxEtaMinutes } : {}) };
+    const args = { ...(c.maxBudget !== null ? { maxTotal: c.maxBudget } : {}), ...(c.maxEtaMinutes !== null ? { maxEtaMinutes: c.maxEtaMinutes } : {}), ...this.destinationArgs() };
     const result = await this.call('preview_order', args, toolCallId);
     this.context.pending = { state: 'AWAITING_CONFIRMATION', confirmationId: String(result.confirmationId), expiresAt: String(result.expiresAt), cartVersion: Number(result.cartVersion), totalAmount: String(result.totalAmount), encryptedChallenge: null };
     await this.saveContext();

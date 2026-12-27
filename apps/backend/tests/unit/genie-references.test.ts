@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { initialConversationContext, conversationContextSchema } from '../../src/modules/genie/genie.schemas.js';
-import { directCartAction, rememberPresentedDishes, rememberToolReferences, resolveDishReference } from '../../src/modules/genie/genie.references.js';
+import { directCartAction, rememberPresentedDishes, rememberToolReferences, resolveCartEdit, resolveDishReference } from '../../src/modules/genie/genie.references.js';
 import { buildGenieSystemPrompt } from '../../src/modules/genie/genie.system-prompt.js';
 import { GenieToolGuard } from '../../src/modules/genie/genie.tools.js';
 import type { GenieMcpSession } from '../../src/modules/genie/genie.mcp-client.js';
@@ -22,6 +22,16 @@ function setup(message: string, context = initialConversationContext(), items = 
 }
 
 describe('multi-turn MCP-backed references', () => {
+  it('resolves absolute and relative follow-up edits from the authoritative cart', () => {
+    const items = [{ dishId: 'D2724', name: 'Chole Bhature Combo', quantity: 2 }];
+    expect(resolveCartEdit('Actually, I only need one.', items)).toEqual({ kind: 'update', dishId: 'D2724', quantity: 1 });
+    expect(resolveCartEdit('Make it two.', items)).toEqual({ kind: 'update', dishId: 'D2724', quantity: 2 });
+    expect(resolveCartEdit('Reduce it by one.', items)).toEqual({ kind: 'update', dishId: 'D2724', quantity: 1 });
+    expect(resolveCartEdit('Add one more.', items)).toEqual({ kind: 'update', dishId: 'D2724', quantity: 3 });
+    expect(resolveCartEdit('Remove that item.', items)).toEqual({ kind: 'remove', dishId: 'D2724', quantity: 0 });
+    expect(resolveCartEdit('I only need one.', [...items, { dishId: 'D2725', name: 'Dosa', quantity: 1 }])).toEqual({ kind: 'clarify' });
+    expect(resolveCartEdit('Reduce Chole Bhature Combo by one.', [...items, { dishId: 'D2725', name: 'Dosa', quantity: 1 }])).toEqual({ kind: 'update', dishId: 'D2724', quantity: 1 });
+  });
   it('retains verified result IDs in bounded context and exposes displayed IDs to the next turn', async () => {
     const first = setup('Find vegetarian dishes');
     await first.guard.execute('search_restaurants', { search: 'Urban Junction 109' }, 'search');
@@ -43,7 +53,7 @@ describe('multi-turn MCP-backed references', () => {
     expect(restored.presentedDishIds).toEqual(['D2724']);
     restored.lastDishId = 'D2724';
     expect(directCartAction(restored, 'Make it two')).toEqual({ kind: 'update', dishId: 'D2724', quantity: 2 });
-    expect(directCartAction(restored, 'Add two Pav Bhaji')).toBeNull();
+    expect(directCartAction(restored, 'Add two Pav Bhaji')).toEqual({ kind: 'add', dishId: 'D2724', quantity: 2 });
     expect(directCartAction(restored, 'Add a couple of Pav Bhaji')).toBeNull();
   });
 
