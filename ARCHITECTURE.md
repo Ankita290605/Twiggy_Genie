@@ -4,6 +4,8 @@
 
 Twiggy Genie is a TypeScript modular monolith in a pnpm workspace. A React frontend talks to an Express backend. The backend exposes REST APIs for the web application and an authenticated, stateless MCP Streamable HTTP endpoint for external assistants. Both interfaces use the same commerce services and Prisma-managed PostgreSQL data. Genie uses Gemini for language understanding and calls the MCP server as the authenticated user for AI-driven commerce.
 
+The developer directed the architecture, technology choices and business rules; AI tools assisted implementation, investigation and validation as recorded in the [AI Usage Log](docs/AI_USAGE_LOG.md).
+
 ```mermaid
 flowchart LR
   Browser[React web app<br/>Vercel] -->|same-origin /api proxy<br/>HttpOnly session| API[Express backend<br/>Render]

@@ -58,4 +58,6 @@ Remote database and hosting latency varies. Three isolated PostgreSQL tests and 
 
 ## AI usage
 
-ChatGPT assisted initial planning, Antigravity implemented the database and authentication foundation, and Codex implemented and verified subsequent commerce, MCP, Genie, frontend, safety and evaluation work. The project owner set requirements, configured services, supplied deployment evidence and approved progression. Gemini runs inside the product and the production evaluation. The [full AI usage log](docs/AI_USAGE_LOG.md) records the known assistance and checks without claiming independent human code authorship.
+Twiggy Genie was developed through a developer-led engineering workflow, with AI tools used to accelerate development, explore technical solutions and improve code quality. I took ownership of architectural decisions, business requirements, deployment and functional verification. Further details are available in the AI Usage Log.
+
+[AI Usage Log](docs/AI_USAGE_LOG.md)

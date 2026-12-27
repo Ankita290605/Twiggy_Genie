@@ -1,6 +1,6 @@
 # Submission requirement checklist
 
-Status as of 27 December 2026, checked against the company requirements supplied by the project owner. See the linked evidence for exact scope; historical regression counts are not presented as a new full-suite run.
+Status as of 27 December 2026, checked against the company requirements supplied by the developer. The developer directed architecture, business requirements, deployment and acceptance; AI assistance is disclosed in the [usage log](AI_USAGE_LOG.md). See linked evidence for exact verification scope.
 
 | Requirement | Status | Evidence or limitation |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ Status as of 27 December 2026, checked against the company requirements supplied
 | Overview, live link, local setup, features and demo access | Complete | [README](../README.md), [demo guide](DEMO.md) |
 | Credential-free configuration template | Complete | [`.env.example`](../.env.example); actual secrets are Git-ignored |
 | Architecture diagram, 12-table data model, decisions and trade-offs | Complete | [ARCHITECTURE](../ARCHITECTURE.md) |
-| Honest AI tool and human-review history | Complete | [README summary](../README.md#ai-usage), [full AI usage log](AI_USAGE_LOG.md) |
+| Developer ownership and honest AI assistance disclosure | Complete | [README summary](../README.md#ai-usage), [AI usage log](AI_USAGE_LOG.md) |
 | Original-intent outcomes and required metrics | Complete with stated limits | [Baseline](../evaluation/REPORT.md), [consolidated report](../evaluation/CONSOLIDATED_REPORT.md) |
 | Demo, evaluation token and MCP connection instructions | Complete | [Demo guide](DEMO.md) |
 

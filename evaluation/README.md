@@ -1,4 +1,4 @@
-# Phase 7.4 evaluation
+# Production intent evaluation
 
 The runner reads the original, locally supplied `dataset/intents.json` (40 intents), calls the deployed Genie chat stream with fresh evaluation users, checks authenticated cart/order state, and removes only accounts it created. The selection was frozen before the first live run. The runner does not change application code or the dataset.
 
