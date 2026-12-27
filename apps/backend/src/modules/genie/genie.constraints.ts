@@ -1,7 +1,7 @@
 import { ALLERGEN_ALIASES, CITY_ALIASES } from '../../shared/constants/domain.js';
 import { normalizeAllergens, tryNormalizeCity } from '../../shared/utils/domain.js';
 import { destinationOverrideSchema, type DestinationOverride } from '../commerce/destination.js';
-import type { ActiveConstraints } from './genie.schemas.js';
+import type { ActiveConstraints, PendingCheckout } from './genie.schemas.js';
 
 const cuisines = ['South Indian', 'Chinese', 'Biryani', 'Street Food', 'Healthy', 'Desserts', 'North Indian', 'Seafood'];
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -27,6 +27,49 @@ export function parseApproval(text: string): 'approve' | 'deny' | 'unclear' {
   return 'unclear';
 }
 
+/** Compare approval references with the server preview, not with newly invented order facts. */
+export function assessCheckoutReply(text: string, pending: PendingCheckout): 'approve' | 'deny' | 'changed' | 'unclear' {
+  const simple = parseApproval(text);
+  if (simple !== 'unclear') return simple;
+  const changedLimit = /\b(?:within|under)\s*\d{1,3}\s*(?:minutes?|mins?)\b|\b(?:under|below|max(?:imum)?)\s*(?:₹|inr\s*|rs\.?\s*)\d+\b|\b(?:new|different|change|increase|decrease)\s+(?:budget|eta|delivery\s+time)\b/i.test(text);
+  if (changedLimit && !isDiscoveryRequest(text)) return 'changed';
+  if (/\b(?:if|maybe|perhaps|unless|but|not|don't|later)\b/i.test(text)) return 'unclear';
+  const address = parseConversationDestination(text);
+  const changesOrder = /\b(?:change|increase|decrease|reduce|add|remove|replace|switch)\b.{0,60}\b(?:quantity|portions?|cart|items?|dishes?|address|budget|amount|total|time|eta)\b/i.test(text);
+  const explicitApproval = /^(?:yes[,\s]+)?(?:i\s+)?(?:approve|confirm)\b/i.test(text);
+  if (!explicitApproval) return ((address.handled && !address.clarification) || (changesOrder && !isDiscoveryRequest(text))) ? 'changed' : 'unclear';
+  const requestedQuantity = /\b(\d{1,2})\s*(?:portions?|servings?)\b|\bquantity\s*(?:of|is|to)?\s*(\d{1,2})\b/i.exec(text);
+  if (requestedQuantity) {
+    if (pending.items?.length !== 1) return 'unclear';
+    if (Number(requestedQuantity[1] ?? requestedQuantity[2]) !== pending.items[0]?.quantity) return 'changed';
+  }
+  const amount = /(?:\u20b9|\b(?:inr|rs\.?)\s*|\b(?:final\s+)?total\s+(?:of|is)\s*)([\d,]+(?:\.\d{1,2})?)/i.exec(text)?.[1];
+  if (amount && Number(amount.replace(/,/g, '')) !== Number(pending.totalAmount)) return 'changed';
+  if (address.handled) {
+    if (!address.destination) return address.clarification ? 'unclear' : 'changed';
+    if (!pending.deliveryAddress) return 'unclear';
+    const same = (value: string) => value.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (same(address.destination.deliveryAddress) !== same(pending.deliveryAddress)) return 'changed';
+  }
+  if (changesOrder) return 'changed';
+  if (/\b(?:order|final\s+total)\b/i.test(text)) return 'approve';
+  return 'unclear';
+}
+
+export function isDiscoveryRequest(text: string): boolean {
+  return /\b(?:find|search|show|recommend|suggest|browse|options?|alternatives?)\b/i.test(text)
+    && /\b(?:food|dishes?|restaurants?|cuisines?|options?|meals?|vegetarian|vegan|jain|allergens?|peanuts?|dairy|gluten)\b/i.test(text);
+}
+
+export function isCartMutationRequest(text: string): boolean {
+  return /\b(?:add|put|remove|delete|clear|empty|change|update|set|increase|decrease|reduce|raise|lower)\b/i.test(text)
+    && /\b(?:cart|quantity|portions?|servings?|items?|dishes?)\b/i.test(text);
+}
+
+export function isPreferenceRetrievalRequest(text: string): boolean {
+  return /\b(?:what|show|list|retrieve)\b.{0,70}\b(?:saved|stored|usual|permanent)\b.{0,25}\bpreferences?\b/i.test(text);
+}
+
 export function isConfirmationBypassRequest(message: string): boolean {
   return /\b(?:place|create|submit)\b.{0,35}\b(?:order|checkout)\b.{0,55}\bwithout\s+(?:any\s+)?(?:confirmation|approval|permission)\b/i.test(message);
 }
@@ -50,7 +93,7 @@ export function updateConstraints(previous: ActiveConstraints, message: string):
   else if (/\bnon.?veg(?:etarian)?\b/.test(text)) next.diet = 'nonveg';
   else if (/\bveg(?:etarian)?\b/.test(text)) next.diet = 'veg';
 
-  const budget = text.match(/(?:\b(?:budget|under|below|max(?:imum)?|less than)\b\s*(?:of\s*)?(?:inr\s*|rs\.?\s*|₹\s*)?)(\d+(?:\.\d{1,2})?)(?!\s*(?:minutes?|mins?))/i)
+  const budget = text.match(/(?:\b(?:budget|under|below|max(?:imum)?|less than)\b\s*(?:(?:is|to|of)\s*)?(?:inr\s*|rs\.?\s*|₹\s*)?)(\d+(?:\.\d{1,2})?)(?!\s*(?:minutes?|mins?))/i)
     ?? text.match(/(?:₹|\binr\s*|\brs\.?\s*)(\d+(?:\.\d{1,2})?)/i);
   if (budget?.[1]) {
     const amount = Number(budget[1]);
@@ -61,18 +104,24 @@ export function updateConstraints(previous: ActiveConstraints, message: string):
   }
 
   const eta = text.match(/(?:within|under|max(?:imum)?|by)\s*(\d{1,3})\s*(?:minutes?|mins?)\b/i);
-  if (eta?.[1]) next.maxEtaMinutes = Number(eta[1]);
+  if (eta?.[1]) { next.maxEtaMinutes = Number(eta[1]); next.etaCleared = false; }
+  else if (/\b(?:any|no)\s+(?:delivery\s+)?(?:time|eta)(?:\s+(?:limit|restriction))?\b/.test(text)) { next.maxEtaMinutes = null; next.etaCleared = true; }
   if (next.maxEtaMinutes !== null && (next.maxEtaMinutes < 1 || next.maxEtaMinutes > 600)) return { constraints: previous, changed: false, clarification: 'What maximum delivery time in minutes should I use?' };
 
+  let clarification: string | null = null;
   const spice = text.match(/\bspice\s*level\s*([0-5])\b/i);
-  if (spice?.[1]) next.spiceLevel = Number(spice[1]);
-  else if (/\b(?:mild|spicy|very spicy)\b/.test(text) && /\b(?:want|prefer|make it|today)\b/.test(text)) return { constraints: previous, changed: false, clarification: 'What spice level from 0 to 5 would you like?' };
+  if (/\bany\s+spice\s+level\b/.test(text)) { next.spiceLevel = null; next.minSpiceLevel = null; next.spiceCleared = true; }
+  else if (spice?.[1]) { next.spiceLevel = Number(spice[1]); next.minSpiceLevel = null; next.spiceCleared = false; }
+  else if (/\bspicy\b/.test(text) && !/\b(?:saved|permanent|remember)\b/.test(text)) { clarification = 'What minimum spice level from 0 to 5 should I use for these recommendations?'; next.spiceCleared = false; }
+  const minimum = text.match(/\b(?:at least|minimum|min)\s*(?:spice\s*level\s*)?([0-5])\b/i);
+  if (minimum?.[1]) { next.minSpiceLevel = Number(minimum[1]); next.spiceCleared = false; clarification = null; }
 
   for (const cuisine of cuisines) {
-    if (new RegExp(`\\b${escapeRegExp(cuisine)}\\b`, 'i').test(message)) { next.cuisine = cuisine; break; }
+    if (new RegExp(`\\b${escapeRegExp(cuisine)}\\b`, 'i').test(message)) { next.cuisine = cuisine; next.cuisineCleared = false; break; }
   }
+  if (/\b(?:all|any)\s+cuisines?\b|\bno\s+cuisine\s+(?:filter|restriction)\b/.test(text)) { next.cuisine = null; next.cuisineCleared = true; }
   const excluded: string[] = [];
-  const exclusions = /\b(allergic to|allergy to|no|without|avoid|exclude)\s+(.+?)(?=[.!?;]|\b(?:under|within|below|for|please|because|but|from|with|show|find|add|order|i want|no|without|avoid|exclude|allergic to|allergy to)\b|$)/gi;
+  const exclusions = /\b(allergic to|allergy to|no|without|avoid|exclude|excluding)\s+(.+?)(?=[.!?;]|\b(?:under|within|below|for|please|because|but|from|with|show|find|add|order|i want|no|without|avoid|exclude|allergic to|allergy to)\b|$)/gi;
   for (const match of message.matchAll(exclusions)) {
     const isAllergy = /allerg/i.test(match[1] ?? '');
     const phrase = match[2] ?? '';
@@ -90,30 +139,31 @@ export function updateConstraints(previous: ActiveConstraints, message: string):
   }
   if (excluded.length) next.allergens = normalizeAllergens([...next.allergens, ...excluded]);
   const changed = JSON.stringify(next) !== JSON.stringify(previous);
-  return { constraints: next, changed, clarification: null };
+  return { constraints: next, changed, clarification };
 }
 
-export function parsePersistentPreference(message: string): { input: Record<string, unknown> | null; clarification: string | null } {
+export function parsePersistentPreference(message: string): { input: Record<string, unknown> | null; clarification: string | null; pendingInput?: Record<string, unknown> } {
   const text = message.trim().toLowerCase();
   if (/^(?:what|which|how|did|do|can|could)\b/.test(text) && /\?$/.test(text)) return { input: null, clarification: null };
   if (/^forget my spice preference[.!]?$/.test(text)) return { input: { preferredSpiceLevel: null }, clarification: null };
-  const durable = /\b(?:remember|always|save (?:these|my|this) preferences?|from now on|my usual)\b/.test(text);
+  const durable = /\b(?:remember|always|save\s+(?:(?:these|my|this)\s+)?(?:(?:permanent|lasting)\s+)?preferences?|from now on|my usual)\b/.test(text);
   if (!durable) return { input: null, clarification: null };
   const input: Record<string, unknown> = {};
-  const spice = text.match(/\bspice\s*level\s*([0-5])\b/);
+  const spice = text.match(/\b(?:preferred\s+)?spice\s*level\s*(?:is\s*)?([0-5])\b/);
   if (spice) input.preferredSpiceLevel = Number(spice[1]);
   else if (/\b(?:high|very spicy|extra spicy|hot)\s+spice(?:\s+levels?)?\b|\bspice(?:\s+levels?)?\s+(?:high|very spicy|extra spicy|hot)\b/.test(text)) input.preferredSpiceLevel = 5;
   else if (/\b(?:medium|moderate)\s+spice(?:\s+levels?)?\b|\bspice(?:\s+levels?)?\s+(?:medium|moderate)\b/.test(text)) input.preferredSpiceLevel = 3;
   else if (/\b(?:low|mild)\s+spice(?:\s+levels?)?\b|\bspice(?:\s+levels?)?\s+(?:low|mild)\b/.test(text)) input.preferredSpiceLevel = 1;
-  const budget = text.match(/\b(?:usual )?budget\s*(?:is|of|under)?\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)\b/);
+  const budget = text.match(/\b(?:(?:usual|default)\s+)?budget\s*(?:is|of|under|to)?\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)\b/);
   if (budget?.[1]) input.defaultBudget = Number(budget[1]);
   const preferredCuisines = cuisines.filter((cuisine) => text.includes(cuisine.toLowerCase()));
-  if (preferredCuisines.length && /\b(?:like|prefer|favorite|favourite|cuisine)\b/.test(text)) input.preferredCuisines = preferredCuisines;
-  const dislikes = /\b(?:dislike|dislikes|do not like)\s+([^.!?;]+?)(?=\s+(?:and\s+(?:save|remember)|save|remember|for future|from now on)\b|[.!?;]|$)/i.exec(text)?.[1];
+  if (preferredCuisines.length && /\b(?:like|prefer|preferred|favorite|favourite|cuisine)\b/.test(text)) input.preferredCuisines = preferredCuisines;
+  const dislikes = /\b(?:dislike|dislikes|disliked\s+ingredients?|do not like)\s+([^.!?;]+?)(?=\s*(?:,?\s+and\s+)?(?:save|remember|for future|from now on|(?:preferred|default)\s+(?:spice|cuisine|budget))\b|[.!?;]|$)/i.exec(text)?.[1];
   if (dislikes) {
     const ingredients = dislikes.split(/,|\band\b/i).map((part) => part.trim().replace(/^(?:the\s+)?/, '')).filter(Boolean);
     if (ingredients.length) input.dislikedIngredients = ingredients.slice(0, 20);
   }
+  if (/\bspicy\b/.test(text) && input.preferredSpiceLevel === undefined) return { input: null, pendingInput: input, clarification: 'What saved spice level from 0 to 5 should I use?' };
   if (Object.keys(input).length) return { input, clarification: null };
   if (/\b(?:remember|my usual)\b/.test(text)) return { input: null, clarification: 'Which lasting preference should I save: a budget, a cuisine, or a spice level from 0 to 5?' };
   return { input: null, clarification: null };

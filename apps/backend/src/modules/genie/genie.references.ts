@@ -134,7 +134,7 @@ function count(value: string): number { return counts[value.toLowerCase()] ?? Nu
 export function resolveCartEdit(message: string, items: CartEntry[]): CartEdit | null {
   const text = message.trim().toLowerCase();
   const amount = '(zero|one|two|three|four|five|six|seven|eight|nine|ten|\\d{1,2})';
-  const absolute = new RegExp(`\\b(?:make|set|change|update)(?:\\s+(?:it|that|the\\s+quantity))?\\s+(?:to\\s+)?${amount}\\b|\\b(?:only\\s+need|need\\s+just|just\\s+need)\\s+${amount}\\b`, 'i').exec(text);
+  const absolute = new RegExp(`\\b(?:make|set|change|update)(?:\\s+(?:it|that|the\\s+quantity|(?:my\\s+|the\\s+)?cart\\s+quantity))?\\s+(?:to\\s+)?${amount}\\b|\\b(?:only\\s+need|need\\s+just|just\\s+need)\\s+${amount}\\b`, 'i').exec(text);
   const increase = new RegExp(`\\b(?:add|increase|raise)(?:\\s+(?:it|that))?\\s+(?:by\\s+)?${amount}\\s+more\\b|\\b(?:increase|raise)\\s+(?:it\\s+)?by\\s+${amount}\\b`, 'i').exec(text);
   const decrease = new RegExp(`\\b(?:reduce|decrease|lower)(?:\\s+(?:it|that))?\\s+(?:by\\s+)?${amount}\\b`, 'i').exec(text)
     ?? new RegExp(`\\b(?:reduce|decrease|lower)\\b.{0,90}?\\bby\\s+${amount}\\b`, 'i').exec(text);
@@ -154,5 +154,7 @@ export function resolveCartEdit(message: string, items: CartEntry[]): CartEdit |
 }
 
 export function isContextualCartEdit(message: string): boolean {
+  if (/\b(?:increase|raise|lower|reduce|decrease|change|update|set)\s+(?:my\s+)?(?:budget|delivery\s+time|eta|spice|cuisine)\b/i.test(message)
+    && !/\b(?:cart|quantity|portions?|servings?|items?|dishes?)\b/i.test(message)) return false;
   return /\b(?:make|set|change|update|only need|need just|just need|add\s+(?:one|two|three|four|five|\d+)\s+more|increase|raise|reduce|decrease|lower|remove|delete)\b/i.test(message);
 }

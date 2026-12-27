@@ -89,13 +89,14 @@ export class GenieToolGuard {
     });
   }
 
-  async call(name: GenieMcpToolName, args: Record<string, unknown> = {}, toolCallId: string = crypto.randomUUID(), present = true): Promise<Record<string, unknown>> {
+  async call(name: GenieMcpToolName, args: Record<string, unknown> = {}, toolCallId: string = crypto.randomUUID(), present = true, transform?: (value: Record<string, unknown>) => Record<string, unknown>): Promise<Record<string, unknown>> {
     if (this.calls >= this.maxCalls) this.violation('GENIE_TOOL_LIMIT', 'This turn reached its tool-call limit. Please continue in another message.');
     this.calls++;
     const startedAt = performance.now();
     this.emit({ kind: 'tool_start', toolCallId, tool: name });
     try {
-      const result = await this.session.call(name, args, this.signal);
+      const raw = await this.session.call(name, args, this.signal);
+      const result = transform ? transform(raw) : raw;
       rememberToolReferences(this.context, name, result);
       this.emit({ kind: 'tool_result', toolCallId, tool: name, data: { success: true, durationMs: Math.round((performance.now() - startedAt) * 100) / 100 } });
       const catalogue = present ? cataloguePresentation(name, result) : null;
@@ -115,6 +116,55 @@ export class GenieToolGuard {
 
   private destinationArgs() { return this.context.destination ? { destination: this.context.destination } : {}; }
 
+  private proposedFilters(proposed: Record<string, unknown>): Record<string, unknown> {
+    const safe = { ...proposed };
+    if (this.context.constraints.cuisineCleared) delete safe.cuisine;
+    if (this.context.constraints.spiceCleared) delete safe.spiceLevel;
+    if (this.context.constraints.etaCleared) delete safe.maxEtaMinutes;
+    return safe;
+  }
+
+  private minimumSpice(result: Record<string, unknown>): Record<string, unknown> {
+    const minimum = this.context.constraints.minSpiceLevel;
+    if (minimum === null) return result;
+    const allowed = (value: unknown) => value && typeof value === 'object' && Number((value as { spiceLevel?: unknown }).spiceLevel) >= minimum;
+    if (Array.isArray(result.items) && result.items.some((item) => item && typeof item === 'object' && 'matchingDishes' in item)) {
+      return { ...result, items: result.items.flatMap((item) => {
+        if (!item || typeof item !== 'object') return [];
+        const row = item as { matchingDishes?: unknown[] };
+        const matchingDishes = (row.matchingDishes ?? []).filter(allowed);
+        return matchingDishes.length ? [{ ...row, matchingDishes }] : [];
+      }) };
+    }
+    return Array.isArray(result.items) ? { ...result, items: result.items.filter(allowed) } : result;
+  }
+
+  private safeDiscovery(result: Record<string, unknown>): Record<string, unknown> {
+    if (!Array.isArray(result.items)) return result;
+    const c = this.context.constraints;
+    if (!c.diet && !c.allergens.length && c.maxBudget === null && c.spiceLevel === null && c.minSpiceLevel === null && c.maxEtaMinutes === null) return result;
+    const matches = (raw: unknown) => {
+      if (!raw || typeof raw !== 'object') return false;
+      const dish = raw as Record<string, unknown>;
+      if (dish.available !== true) return false;
+      if (c.diet && (typeof dish.vegType !== 'string' || (c.diet === 'veg' && dish.vegType !== 'veg') || (c.diet === 'jain' && (dish.vegType !== 'veg' || dish.jainFriendly !== true)) || (c.diet === 'eggetarian' && dish.vegType === 'nonveg'))) return false;
+      if (c.allergens.length && (!Array.isArray(dish.allergens) || dish.allergens.some((item) => c.allergens.includes(String(item) as typeof c.allergens[number])))) return false;
+      if (c.maxBudget !== null && (!Number.isFinite(Number(dish.price)) || Number(dish.price) > c.maxBudget)) return false;
+      if (c.spiceLevel !== null && (!Number.isInteger(dish.spiceLevel) || Number(dish.spiceLevel) > c.spiceLevel)) return false;
+      if (c.minSpiceLevel !== null && (!Number.isInteger(dish.spiceLevel) || Number(dish.spiceLevel) < c.minSpiceLevel)) return false;
+      const eta = dish.eta as { estimatedDeliveryMinutes?: unknown } | undefined;
+      if (c.maxEtaMinutes !== null && (!Number.isFinite(Number(eta?.estimatedDeliveryMinutes)) || Number(eta?.estimatedDeliveryMinutes) > c.maxEtaMinutes)) return false;
+      return true;
+    };
+    return { ...result, items: result.items.flatMap((raw) => {
+      if (!raw || typeof raw !== 'object') return [];
+      const row = raw as { restaurant?: { orderable?: boolean }; matchingDishes?: unknown[] };
+      if (row.restaurant?.orderable !== true) return [];
+      const matchingDishes = (row.matchingDishes ?? []).filter(matches);
+      return matchingDishes.length ? [{ ...row, matchingDishes }] : [];
+    }) };
+  }
+
   private cartResult(result: Record<string, unknown>) {
     this.emit({ kind: 'cart_updated', data: { cart: result } });
     return result;
@@ -122,14 +172,14 @@ export class GenieToolGuard {
 
   /** Stored profile checks run in commerce; these extra conversation limits remain server-owned. */
   async validateCartRestrictions(cart: Record<string, unknown>): Promise<void> {
-    const { diet, allergens } = this.context.constraints;
-    if (!diet && !allergens.length) return;
+    const { diet, allergens, minSpiceLevel } = this.context.constraints;
+    if (!diet && !allergens.length && minSpiceLevel === null) return;
     const items = Array.isArray(cart.items) ? cart.items as Array<{ dishId?: unknown }> : [];
     if (!items.length) return;
     const restaurant = cart.restaurant as { id?: unknown } | null;
     const restrictions = { ...(diet ? { diet } : {}), ...(allergens.length ? { allergens } : {}), ...this.destinationArgs() };
     if (typeof restaurant?.id === 'string' && items.length <= 50) {
-      const menu = await this.call('get_menu', { restaurantId: restaurant.id, ...restrictions, limit: 50 }, undefined, false);
+      const menu = this.minimumSpice(await this.call('get_menu', { restaurantId: restaurant.id, ...restrictions, limit: 50 }, undefined, false));
       if (menu.hasMore !== true) {
         const allowed = new Set((Array.isArray(menu.items) ? menu.items : []).flatMap((dish) => dish && typeof dish === 'object' && typeof (dish as { id?: unknown }).id === 'string' ? [(dish as { id: string }).id] : []));
         if (items.some((item) => typeof item.dishId !== 'string' || !allowed.has(item.dishId))) this.violation('DISH_INCOMPATIBLE', 'A cart item conflicts with your active food restrictions. Remove it before checkout.');
@@ -138,7 +188,7 @@ export class GenieToolGuard {
     }
     for (const item of items) {
       if (typeof item.dishId !== 'string') this.violation('CART_ITEM_INVALID', 'A cart item could not be verified.');
-      const result = await this.call('get_menu', { dishId: item.dishId, ...restrictions }, undefined, false);
+      const result = this.minimumSpice(await this.call('get_menu', { dishId: item.dishId, ...restrictions }, undefined, false));
       if (!Array.isArray(result.items) || !result.items.some((dish) => dish && typeof dish === 'object' && (dish as { id?: unknown }).id === item.dishId)) this.violation('DISH_INCOMPATIBLE', 'A cart item conflicts with your active food restrictions. Remove it before checkout.');
     }
   }
@@ -147,11 +197,11 @@ export class GenieToolGuard {
     if (this.context.pending && ['add_to_cart', 'update_cart_item', 'remove_from_cart', 'clear_cart', 'preview_order'].includes(name)) this.violation('CHECKOUT_PENDING', 'Resolve or cancel the pending checkout before changing the cart.');
     const c = this.context.constraints;
     switch (name) {
-      case 'search_restaurants': return modelCatalogue(await this.call(name, { ...proposed, ...this.filters(), ...(this.context.destination ? { city: this.context.destination.city } : {}), ...(c.cuisine ? { cuisine: c.cuisine } : {}), limit: Math.min(Number(proposed.limit ?? 10), 10) }, toolCallId)) as Record<string, unknown>;
+      case 'search_restaurants': return modelCatalogue(await this.call(name, { ...this.proposedFilters(proposed), ...this.filters(), ...(this.context.destination ? { city: this.context.destination.city } : {}), ...(c.cuisine ? { cuisine: c.cuisine } : {}), limit: Math.min(Number(proposed.limit ?? 10), 10) }, toolCallId, true, (value) => this.safeDiscovery(this.minimumSpice(value)))) as Record<string, unknown>;
       case 'get_menu': {
         const restaurantId = proposed.restaurantId ?? (proposed.dishId ? undefined : this.context.lastRestaurantId);
         if (!restaurantId && !proposed.dishId) this.violation('RESTAURANT_REQUIRED', 'Choose a restaurant before requesting its menu.');
-        const result = await this.call(name, { ...proposed, ...(restaurantId ? { restaurantId } : {}), ...this.filters(), limit: Math.min(Number(proposed.limit ?? 20), 20) }, toolCallId);
+        const result = await this.call(name, { ...this.proposedFilters(proposed), ...(restaurantId ? { restaurantId } : {}), ...this.filters(), limit: Math.min(Number(proposed.limit ?? 20), 20) }, toolCallId, true, (value) => this.minimumSpice(value));
         const restaurant = result.restaurant as { id?: string } | undefined;
         if (restaurant?.id) this.context.lastRestaurantId = restaurant.id;
         return modelCatalogue(result) as Record<string, unknown>;
@@ -189,7 +239,7 @@ export class GenieToolGuard {
     const dishId = resolved.kind === 'dish' ? resolved.dishId : proposed.dishId;
     const quantity = Number(proposed.quantity ?? 1);
     if (typeof dishId !== 'string' || !/^D\d{4,}$/.test(dishId) || !Number.isInteger(quantity) || quantity < 1 || quantity > 99) this.violation('INVALID_CART_ITEM', 'Choose a valid dish and quantity.');
-    const menu = await this.call('get_menu', { dishId, ...this.filters() }, undefined, false);
+    const menu = this.minimumSpice(await this.call('get_menu', { dishId, ...this.filters() }, undefined, false));
     const dish = (menu.items as Array<{ id: string; restaurantId: string; price: string; available: boolean; eta: { estimatedDeliveryMinutes: number; preparationMinutes: number; travelMinutes: number } }> | undefined)?.find((item) => item.id === dishId);
     if (!dish?.available) this.violation('DISH_INCOMPATIBLE', 'The dish is unavailable or conflicts with your active constraints.');
     const cart = await this.call('view_cart', this.destinationArgs());
@@ -232,7 +282,10 @@ export class GenieToolGuard {
     // The commerce preview re-reads the locked cart and enforces these limits atomically.
     const args = { ...(c.maxBudget !== null ? { maxTotal: c.maxBudget } : {}), ...(c.maxEtaMinutes !== null ? { maxEtaMinutes: c.maxEtaMinutes } : {}), ...this.destinationArgs() };
     const result = await this.call('preview_order', args, toolCallId);
-    this.context.pending = { state: 'AWAITING_CONFIRMATION', confirmationId: String(result.confirmationId), expiresAt: String(result.expiresAt), cartVersion: Number(result.cartVersion), totalAmount: String(result.totalAmount), encryptedChallenge: null };
+    const items = Array.isArray(result.items) ? result.items.flatMap((raw) => raw && typeof raw === 'object' && typeof (raw as { dishId?: unknown }).dishId === 'string' && Number.isInteger((raw as { quantity?: unknown }).quantity)
+      ? [{ dishId: (raw as { dishId: string }).dishId, quantity: (raw as { quantity: number }).quantity }] : []) : [];
+    this.context.pending = { state: 'AWAITING_CONFIRMATION', confirmationId: String(result.confirmationId), expiresAt: String(result.expiresAt), cartVersion: Number(result.cartVersion), totalAmount: String(result.totalAmount), encryptedChallenge: null, deliveryAddress: typeof result.deliveryAddress === 'string' ? result.deliveryAddress : null, items };
+    this.context.pendingCartEdit = null;
     await this.saveContext();
     this.emit({ kind: 'confirmation_required', data: { preview: result, stage: 'normal' } });
     return result;

@@ -23,6 +23,10 @@ export const activeConstraintsSchema = z.object({
   maxEtaMinutes: z.number().int().min(1).max(600).nullable(),
   cuisine: z.string().min(1).max(100).nullable(),
   spiceLevel: z.number().int().min(0).max(5).nullable(),
+  minSpiceLevel: z.number().int().min(0).max(5).nullable().default(null),
+  cuisineCleared: z.boolean().default(false),
+  spiceCleared: z.boolean().default(false),
+  etaCleared: z.boolean().default(false),
 }).strict();
 
 const encryptedChallengeSchema = z.object({ iv: z.string(), tag: z.string(), data: z.string() }).strict();
@@ -33,6 +37,17 @@ export const pendingCheckoutSchema = z.object({
   cartVersion: z.number().int().min(0),
   totalAmount: z.string().regex(/^\d+\.\d{2}$/),
   encryptedChallenge: encryptedChallengeSchema.nullable(),
+  deliveryAddress: z.string().nullable().optional(),
+  items: z.array(z.object({ dishId: z.string().regex(/^D\d{4,}$/), quantity: z.number().int().min(1).max(99) }).strict()).optional(),
+}).strict();
+export const pendingPreferenceSchema = z.object({
+  input: z.object({
+    preferredSpiceLevel: z.number().int().min(0).max(5).nullable().optional(),
+    preferredCuisines: z.array(z.string()).optional(),
+    dislikedIngredients: z.array(z.string()).optional(),
+    defaultBudget: moneySchema.nullable().optional(),
+  }).strict(),
+  expiresAt: z.string().datetime(),
 }).strict();
 
 export const pendingCartEditSchema = z.object({
@@ -47,6 +62,8 @@ export const conversationContextSchema = z.object({
   constraints: activeConstraintsSchema,
   pending: pendingCheckoutSchema.nullable(),
   pendingCartEdit: pendingCartEditSchema.nullable().default(null),
+  pendingPreference: pendingPreferenceSchema.nullable().default(null),
+  pendingSpice: z.object({ expiresAt: z.string().datetime() }).strict().nullable().default(null),
   destination: destinationOverrideSchema.nullable().default(null),
   lastRestaurantId: z.string().regex(/^R\d{3,}$/).nullable(),
   lastDishId: z.string().regex(/^D\d{4,}$/).nullable(),
@@ -62,5 +79,5 @@ export type ConversationContext = z.infer<typeof conversationContextSchema>;
 export type ChatInput = z.infer<typeof chatSchema>;
 
 export function initialConversationContext(): ConversationContext {
-  return { constraints: { diet: null, allergens: [], maxBudget: null, maxEtaMinutes: null, cuisine: null, spiceLevel: null }, pending: null, pendingCartEdit: null, destination: null, lastRestaurantId: null, lastDishId: null, lastOrderId: null, recentDishes: [], presentedDishIds: [], presentedOrderReliable: false };
+  return { constraints: { diet: null, allergens: [], maxBudget: null, maxEtaMinutes: null, cuisine: null, spiceLevel: null, minSpiceLevel: null, cuisineCleared: false, spiceCleared: false, etaCleared: false }, pending: null, pendingCartEdit: null, pendingPreference: null, pendingSpice: null, destination: null, lastRestaurantId: null, lastDishId: null, lastOrderId: null, recentDishes: [], presentedDishIds: [], presentedOrderReliable: false };
 }

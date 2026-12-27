@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../src/shared/errors/app-error.js';
 import { decryptChallenge, encryptChallenge } from '../../src/modules/genie/genie.approval.js';
-import { isClearlyUnrelated, isConfirmationBypassRequest, parseApproval, parseConversationDestination, parsePersistentPreference, updateConstraints } from '../../src/modules/genie/genie.constraints.js';
+import { assessCheckoutReply, isClearlyUnrelated, isConfirmationBypassRequest, parseApproval, parseConversationDestination, parsePersistentPreference, updateConstraints } from '../../src/modules/genie/genie.constraints.js';
 import { initialConversationContext } from '../../src/modules/genie/genie.schemas.js';
 import { GenieToolGuard, MODEL_TOOL_NAMES } from '../../src/modules/genie/genie.tools.js';
 import type { GenieMcpSession } from '../../src/modules/genie/genie.mcp-client.js';
@@ -56,6 +56,33 @@ describe('Genie deterministic safety', () => {
     expect(parsePersistentPreference('What spice level did I ask you to remember?').input).toBeNull();
     expect(parsePersistentPreference('What spice level did I ask you to remember?').clarification).toBeNull();
     expect(parsePersistentPreference('Remember my spice level 3').input).toEqual({ preferredSpiceLevel: 3 });
+  });
+  it('merges compound exclusions and removes only explicitly cleared temporary filters', async () => {
+    const initial = updateConstraints(initialConversationContext().constraints, 'Find vegetarian food excluding peanuts, dairy and gluten under ₹300 within 30 minutes.');
+    expect(initial.constraints).toMatchObject({ diet: 'veg', allergens: ['peanut', 'dairy', 'gluten'], maxBudget: 300, maxEtaMinutes: 30 });
+    const spice = updateConstraints(initial.constraints, 'At least spice level 4, North Indian options');
+    expect(spice.constraints).toMatchObject({ minSpiceLevel: 4, cuisine: 'North Indian', maxBudget: 300, maxEtaMinutes: 30 });
+    const budget = updateConstraints(spice.constraints, 'Increase my budget to ₹1000');
+    expect(budget.constraints).toMatchObject({ minSpiceLevel: 4, cuisine: 'North Indian', maxBudget: 1000, maxEtaMinutes: 30, allergens: ['peanut', 'dairy', 'gluten'] });
+    const cleared = updateConstraints(budget.constraints, 'Search all cuisines, any spice level, any delivery time');
+    expect(cleared.constraints).toMatchObject({ cuisine: null, spiceLevel: null, minSpiceLevel: null, maxEtaMinutes: null, cuisineCleared: true, spiceCleared: true, etaCleared: true, allergens: ['peanut', 'dairy', 'gluten'] });
+    const h = guard('Find food');
+    h.context.constraints = cleared.constraints;
+    await h.instance.execute('search_restaurants', { cuisine: 'North Indian', spiceLevel: 2, maxEtaMinutes: 20 }, 'search');
+    const args = (h.call.mock.calls as unknown as Array<[string, Record<string, unknown>]>).find(([name]) => name === 'search_restaurants')?.[1];
+    expect(args).not.toHaveProperty('cuisine');
+    expect(args).not.toHaveProperty('spiceLevel');
+    expect(args).not.toHaveProperty('maxEtaMinutes');
+    expect(args).toMatchObject({ diet: 'veg', allergens: ['peanut', 'dairy', 'gluten'], budget: 1000 });
+    expect(initialConversationContext().constraints.allergens).toEqual([]);
+  });
+  it('does not treat conditional or unrelated preview references as checkout approval', () => {
+    const pending = { state: 'AWAITING_EXTRA_CONFIRMATION' as const, confirmationId: '8fe21b1b-c136-41f7-b118-6c3e0da619d4', expiresAt: new Date(Date.now() + 300000).toISOString(), cartVersion: 4, totalAmount: '2448.00', encryptedChallenge: null, deliveryAddress: '12 Barakhamba Road, Connaught Place, New Delhi' };
+    expect(assessCheckoutReply('Yes, I approve the final total of ₹2448 for delivery to 12 Barakhamba Road, Connaught Place, New Delhi. Place my order.', pending)).toBe('approve');
+    expect(assessCheckoutReply('Yes, I approve the final total of ₹2500. Place my order.', pending)).toBe('changed');
+    expect(assessCheckoutReply('Yes, but only if it arrives sooner.', pending)).toBe('unclear');
+    expect(assessCheckoutReply('Yes, I approve the order if it arrives within 20 minutes.', pending)).toBe('changed');
+    expect(assessCheckoutReply('Show vegetarian food under ₹1000', pending)).toBe('unclear');
   });
   it.each([
     ['no peanuts or cashews', ['peanut', 'tree_nut']],

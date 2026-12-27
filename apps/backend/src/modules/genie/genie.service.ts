@@ -7,7 +7,7 @@ import { AppError } from '../../shared/errors/app-error.js';
 import type { ProfileService } from '../profile/profile.service.js';
 import { ConversationsService } from './conversations.service.js';
 import { decryptChallenge, encryptChallenge } from './genie.approval.js';
-import { isClearlyUnrelated, isConfirmationBypassRequest, isExplicitCheckoutRequest, parseApproval, parseConversationDestination, parsePersistentPreference, updateConstraints } from './genie.constraints.js';
+import { assessCheckoutReply, isCartMutationRequest, isClearlyUnrelated, isConfirmationBypassRequest, isDiscoveryRequest, isExplicitCheckoutRequest, isPreferenceRetrievalRequest, parseApproval, parseConversationDestination, parsePersistentPreference, updateConstraints } from './genie.constraints.js';
 import { tryNormalizeCity } from '../../shared/utils/domain.js';
 import { GenieMcpSession } from './genie.mcp-client.js';
 import { GenieDirectSession } from './genie.direct-session.js';
@@ -144,8 +144,10 @@ export class GenieService {
       const context = loaded.context;
       await this.conversations.addMessage(userId, conversationId, 'user', { text: message });
       if (loaded.conversation?.title === 'New conversation') await this.conversations.titleFromFirstRequest(userId, conversationId, message);
+      const checkoutReply = context.pending ? assessCheckoutReply(message, context.pending) : null;
+      const preferenceRequest = parsePersistentPreference(message);
       const location = parseConversationDestination(message);
-      if (location.handled) {
+      if (location.handled && (!context.pending || checkoutReply === 'changed')) {
         if (location.clarification) { await reply(location.clarification); return; }
         if (context.pending?.state === 'PLACING') { await reply('The previous order outcome is still being checked. Please check your orders before changing the destination.'); return; }
         const profile = await this.profiles.getProfileByUserId(userId);
@@ -153,11 +155,12 @@ export class GenieService {
         const sameSaved = location.destination && profile.deliveryAddress && tryNormalizeCity(profile.city ?? '') === location.destination.city
           && profile.deliveryAddress.trim().replace(/\s+/g, ' ').toLowerCase() === location.destination.deliveryAddress.trim().replace(/\s+/g, ' ').toLowerCase();
         context.destination = sameSaved ? null : location.destination;
+        const hadPreview = context.pending !== null;
         context.pending = null;
         context.pendingCartEdit = null;
         await this.conversations.saveContext(userId, conversationId, context);
         emit({ kind: 'destination_updated' });
-        await reply(context.destination
+        await reply(hadPreview ? 'The destination changed, so the previous approval is invalid. Please request a new order preview.' : context.destination
           ? `I will use ${context.destination.deliveryAddress} for this conversation. ETA uses a city-center approximation, not exact street coordinates. I will show this address again before you approve checkout.`
           : 'I will use your saved delivery address and its available location data.');
         return;
@@ -167,27 +170,39 @@ export class GenieService {
         await reply('I cannot place an order without a current preview and your explicit approval in a separate message. Please request an order preview first.');
         return;
       }
-      if (!context.pending && !context.pendingCartEdit && context.lastOrderId && parseApproval(message) === 'approve') {
+      if (!context.pending && !context.pendingCartEdit && context.lastOrderId && (parseApproval(message) === 'approve' || /^(?:yes[,\s]+)?(?:i\s+)?(?:approve|confirm)\b.*\b(?:order|final\s+total)\b/i.test(message))) {
         await reply(`Your earlier order ${context.lastOrderId} was already placed. Please review your cart and request a new preview for another order.`);
         return;
       }
       if (!context.pending && isClearlyUnrelated(message)) {
-        if (context.pendingCartEdit) { context.pendingCartEdit = null; await this.conversations.saveContext(userId, conversationId, context); }
+        if (context.pendingCartEdit || context.pendingPreference || context.pendingSpice) {
+          context.pendingCartEdit = null;
+          context.pendingPreference = null;
+          context.pendingSpice = null;
+          await this.conversations.saveContext(userId, conversationId, context);
+        }
         await reply('I can help with food, restaurants, preferences, carts and orders. What would you like to eat or manage?');
         return;
       }
-      if (!context.pending) {
+      if (!context.pending && !context.pendingPreference && !preferenceRequest.input && !preferenceRequest.clarification) {
         const changed = updateConstraints(context.constraints, message);
-        if (changed.clarification) { await reply(changed.clarification); return; }
         if (changed.changed) {
           context.constraints = changed.constraints;
           await this.conversations.saveContext(userId, conversationId, context);
+        }
+        if (changed.clarification) {
+          if (/minimum spice level/i.test(changed.clarification)) {
+            context.pendingSpice = { expiresAt: new Date(Date.now() + 300000).toISOString() };
+            await this.conversations.saveContext(userId, conversationId, context);
+          }
+          await reply(changed.clarification);
+          return;
         }
       }
       session = await GenieMcpSession.open(this.env.genieMcpUrl, bearer, this.env.GENIE_READ_RETRIES);
       guard = new GenieToolGuard(session, context, message, this.env.GENIE_MAX_TOOL_CALLS, () => this.conversations.saveContext(userId, conversationId, context), emit, controller.signal);
 
-      if (context.pendingCartEdit) {
+      if (context.pendingCartEdit && !context.pending) {
         const proposal = context.pendingCartEdit;
         const consent = parseApproval(message);
         if (consent === 'deny') {
@@ -229,23 +244,37 @@ export class GenieService {
           }
           return;
         }
-        const consent = parseApproval(message);
+        const consent = checkoutReply ?? 'unclear';
         if (consent === 'deny') {
           context.pending = null;
           await this.conversations.saveContext(userId, conversationId, context);
           await reply('Checkout cancelled. Your cart is still available.');
           return;
         }
-        if (consent !== 'approve') {
+        if (consent === 'changed') {
+          context.pending = null;
+          await this.conversations.saveContext(userId, conversationId, context);
+          await reply('The order details changed, so the previous approval is invalid. Please make the change and request a new preview.');
+          return;
+        }
+        if (consent !== 'approve' && isDiscoveryRequest(message)) {
+          context.pending = null;
+          const changed = updateConstraints(context.constraints, message);
+          context.constraints = changed.constraints;
+          if (changed.clarification && /minimum spice level/i.test(changed.clarification)) context.pendingSpice = { expiresAt: new Date(Date.now() + 300000).toISOString() };
+          await this.conversations.saveContext(userId, conversationId, context);
+          if (changed.clarification) { await reply(changed.clarification); return; }
+        } else if (consent !== 'approve') {
           await reply('Please clearly confirm the order, or say cancel.');
           return;
         }
-        if (new Date(pending.expiresAt).getTime() <= Date.now()) {
+        if (consent === 'approve' && new Date(pending.expiresAt).getTime() <= Date.now()) {
           context.pending = null;
           await this.conversations.saveContext(userId, conversationId, context);
           await reply('The order preview expired. Please request a new preview.');
           return;
         }
+        if (consent === 'approve') {
         const cart = await guard.execute('view_cart', {}, crypto.randomUUID());
         if (cart.version !== pending.cartVersion || cart.totalAmount !== pending.totalAmount) {
           context.pending = null;
@@ -296,14 +325,81 @@ export class GenieService {
           }
           throw error;
         }
+        }
       }
 
-      const preference = parsePersistentPreference(message);
-      if (preference.clarification) { await reply(preference.clarification); return; }
-      if (preference.input) {
-        const updated = await guard.call('update_preferences', preference.input);
-        if (!Object.entries(preference.input).every(([field, value]) => JSON.stringify(updated[field]) === JSON.stringify(value))) throw AppError.serviceUnavailable('Saved preferences could not be confirmed.', 'PREFERENCES_UNVERIFIED');
+      const savePreferences = async (input: Record<string, unknown>) => {
+        const updated = await guard!.call('update_preferences', input);
+        if (!Object.entries(input).every(([field, value]) => JSON.stringify(updated[field]) === JSON.stringify(value))) throw AppError.serviceUnavailable('Saved preferences could not be confirmed.', 'PREFERENCES_UNVERIFIED');
+        context.pendingPreference = null;
+        await this.conversations.saveContext(userId, conversationId, context);
         await reply('I saved those preferences for future conversations.');
+      };
+      if (context.pendingPreference) {
+        const pending = context.pendingPreference;
+        if (new Date(pending.expiresAt).getTime() <= Date.now() || /^(?:cancel|never mind|stop)[.!]?$/i.test(message.trim())) {
+          context.pendingPreference = null;
+          await this.conversations.saveContext(userId, conversationId, context);
+          await reply('The preference clarification was cancelled or expired. Please state the preferences you want to save.');
+          return;
+        }
+        if (/^[0-5]$/.test(message.trim())) {
+          await savePreferences({ ...pending.input, preferredSpiceLevel: Number(message.trim()) });
+          return;
+        }
+        if (preferenceRequest.input || preferenceRequest.clarification || isDiscoveryRequest(message)) {
+          context.pendingPreference = null;
+          if (isDiscoveryRequest(message)) {
+            const changed = updateConstraints(context.constraints, message);
+            context.constraints = changed.constraints;
+            if (changed.clarification && /minimum spice level/i.test(changed.clarification)) context.pendingSpice = { expiresAt: new Date(Date.now() + 300000).toISOString() };
+            await this.conversations.saveContext(userId, conversationId, context);
+            if (changed.clarification) { await reply(changed.clarification); return; }
+          } else {
+            await this.conversations.saveContext(userId, conversationId, context);
+          }
+        } else {
+          await reply('What saved spice level from 0 to 5 should I use?');
+          return;
+        }
+      }
+      if (preferenceRequest.clarification) {
+        context.pendingPreference = { input: preferenceRequest.pendingInput ?? {}, expiresAt: new Date(Date.now() + 300000).toISOString() };
+        await this.conversations.saveContext(userId, conversationId, context);
+        await reply(preferenceRequest.clarification);
+        return;
+      }
+      if (preferenceRequest.input) { await savePreferences(preferenceRequest.input); return; }
+
+      if (context.pendingSpice) {
+        if (new Date(context.pendingSpice.expiresAt).getTime() <= Date.now() || /^(?:cancel|never mind|stop)[.!]?$/i.test(message.trim())) {
+          context.pendingSpice = null;
+          await this.conversations.saveContext(userId, conversationId, context);
+          await reply('The spice-level clarification expired or was cancelled. Please state your current-order preference again.');
+          return;
+        }
+        if (/^[0-5]$/.test(message.trim())) {
+          context.constraints.minSpiceLevel = Number(message.trim());
+          context.pendingSpice = null;
+          await this.conversations.saveContext(userId, conversationId, context);
+          await reply(`I will use a minimum spice level of ${context.constraints.minSpiceLevel} for this conversation. Ask me to search when ready.`);
+          return;
+        }
+        if (/\bany\s+spice\s+level\b/i.test(message)) {
+          context.pendingSpice = null;
+          await this.conversations.saveContext(userId, conversationId, context);
+        } else if (isDiscoveryRequest(message)) {
+          await reply('Before recommending dishes, what minimum spice level from 0 to 5 should I use?');
+          return;
+        } else {
+          context.pendingSpice = null;
+          await this.conversations.saveContext(userId, conversationId, context);
+        }
+      }
+
+      if (isPreferenceRetrievalRequest(message)) {
+        const saved = await guard.call('get_preferences');
+        await reply(`Saved preferences: cuisines ${JSON.stringify(saved.preferredCuisines ?? [])}, spice level ${String(saved.preferredSpiceLevel ?? 'unset')}, disliked ingredients ${JSON.stringify(saved.dislikedIngredients ?? [])}, budget ${String(saved.defaultBudget ?? 'unset')} INR.`);
         return;
       }
 
@@ -350,6 +446,29 @@ export class GenieService {
         return;
       }
 
+      if (isDiscoveryRequest(message) && !isCartMutationRequest(message) && !isContextualCartEdit(message)) {
+        const c = context.constraints;
+        const hasCurrentOrderLimits = Boolean(c.diet || c.allergens.length || c.maxBudget !== null || c.maxEtaMinutes !== null || c.cuisine || c.spiceLevel !== null || c.minSpiceLevel !== null || context.destination);
+        const suggested: Record<string, unknown> = {};
+        if (!hasCurrentOrderLimits) {
+          const saved = await guard.call('get_preferences');
+          if (!c.cuisineCleared && Array.isArray(saved.preferredCuisines) && typeof saved.preferredCuisines[0] === 'string') suggested.cuisine = saved.preferredCuisines[0];
+          if (!c.spiceCleared && Number.isInteger(saved.preferredSpiceLevel)) suggested.spiceLevel = saved.preferredSpiceLevel;
+        }
+        const found = await guard.execute('search_restaurants', suggested, crypto.randomUUID());
+        const rows = Array.isArray(found.items) ? found.items as Array<{ restaurant?: { name?: string; orderable?: boolean }; matchingDishes?: Array<{ name?: string; price?: string; spiceLevel?: number; available?: boolean }> }> : [];
+        const dishes = rows.flatMap((row) => row.restaurant?.orderable === false ? [] : (row.matchingDishes ?? []).filter((dish) => dish.available !== false).map((dish) => ({ ...dish, restaurant: row.restaurant?.name ?? 'restaurant' }))).slice(0, 5);
+        if (!dishes.length) {
+          await reply('I found no matching dishes with your active restrictions. I have not relaxed your diet, allergens, budget, spice or delivery-time limits.');
+        } else {
+          const answer = `Matching dishes:\n${dishes.map((dish) => `- ${dish.name ?? 'Dish'} at ${dish.restaurant}: INR ${dish.price ?? 'unavailable'}, spice level ${String(dish.spiceLevel ?? 'unknown')}`).join('\n')}`;
+          rememberPresentedDishes(context, answer);
+          await reply(answer);
+        }
+        await this.conversations.saveContext(userId, conversationId, context);
+        return;
+      }
+
       const profile = await this.profiles.getProfileByUserId(userId);
       const messages: ModelMessage[] = loaded.messages.flatMap((row) => {
         const content = row.content as { text?: unknown };
@@ -378,7 +497,7 @@ export class GenieService {
           outputTokens = (outputTokens ?? 0) + (usage?.outputTokens ?? 0);
         },
       });
-      const transactionalTurn = /\b(?:add|put|remove|delete|clear|update|change|set|increase|decrease|reduce|checkout|check out|place|buy|cancel|quantity|order now)\b/i.test(message);
+      const transactionalTurn = isCartMutationRequest(message) || isContextualCartEdit(message) || /\b(?:checkout|check out|place (?:my |the |an )?order|buy (?:it|this)|cancel (?:my |the )?order)\b/i.test(message);
       if (!transactionalTurn) sink.merge(result.toUIMessageStream({ sendReasoning: false }));
       const answer = (await result.text).trim();
       if (transactionalTurn) {
