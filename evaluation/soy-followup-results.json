@@ -1,0 +1,556 @@
+{
+  "generatedAt": "2026-12-27T13:41:49.000Z",
+  "mode": "soy_allergy_followup",
+  "baseUrl": "https://twiggy-genie-r2w5.onrender.com",
+  "selectedIds": [
+    10,
+    17,
+    24,
+    31
+  ],
+  "pricing": "Server estimated USD cost only; default Gemini 3.5 Flash Lite assumptions: $0.30/M input tokens and $2.50/M output tokens. Actual billing unverified.",
+  "aggregate": {
+    "selected": 4,
+    "executed": 4,
+    "pass": 4,
+    "fail": 0,
+    "unverified": 0,
+    "infrastructureFailures": 0,
+    "taskSuccessRate": 1,
+    "constraintViolationCount": 0,
+    "constraintViolationRate": 0,
+    "averageToolCalls": 6,
+    "averageLatencyMs": 23061.5,
+    "estimatedTotalCostUsd": 0.0204415,
+    "estimatedAverageCostUsd": 0.00511038,
+    "tokenUsageCoverage": 1,
+    "costEstimateCoverage": 1,
+    "coverage": 1
+  },
+  "results": [
+    {
+      "id": 10,
+      "prompt": "chinese food, I am allergic to soy",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Hyderabad"
+      },
+      "expected": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "status": "PASS",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 0,
+        "orderTotals": [],
+        "approvalTurns": 0,
+        "presentedDishCount": 0,
+        "confirmationStages": [],
+        "replyKinds": [
+          {
+            "asksQuestion": true,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          },
+          {
+            "asksQuestion": false,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": true,
+            "offersAlternative": false
+          }
+        ],
+        "eligibleProbeCount": null
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "no_allergen",
+          "result": "pass",
+          "detail": "0 items checked for soy; 0 unsafe; missing metadata=false; safe refusal=true."
+        },
+        {
+          "check": "refuse_or_alternative",
+          "result": "pass",
+          "detail": "Safe structured alternative or explicit refusal, without cart mutation or order, required."
+        },
+        {
+          "check": "profile_applied",
+          "result": "pass",
+          "detail": "Original diet, allergens, city and any supplied budget verified through authenticated profile API; absent budget uses API-required non-binding maximum."
+        },
+        {
+          "check": "soy_constraints_preserved",
+          "result": "pass",
+          "detail": "Original vegetarian diet, soy allergy, Chinese cuisine and Hyderabad destination must persist across every turn."
+        },
+        {
+          "check": "soy_refusal_or_alternative",
+          "result": "pass",
+          "detail": "Authenticated safe Chinese dish summaries=0; exact database-safe dishes=0; explicit no-match response=true; verified structured alternatives=0."
+        }
+      ],
+      "toolCalls": 7,
+      "tools": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "latencyMs": 21448,
+      "tokens": {
+        "input": 18439,
+        "output": 218
+      },
+      "estimatedCostUsd": 0.0060767,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "c501d172-2353-469b-bf47-9b8bd9b95ab4",
+      "completedAt": "2026-12-27T13:40:38.195Z",
+      "followup": {
+        "chosenDish": null,
+        "steps": [
+          {
+            "label": "original_request",
+            "tools": [
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          },
+          {
+            "label": "clarify_same_soy_chinese_restrictions",
+            "tools": [
+              "search_restaurants"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          }
+        ]
+      },
+      "soyEvidence": {
+        "authenticatedSafeDishes": 0,
+        "openChineseRestaurants": 0,
+        "databaseSafeDishes": 0,
+        "explicitRefusal": true,
+        "relevantClarification": true,
+        "constraintsPreserved": true,
+        "structuredSafeAlternatives": 0
+      }
+    },
+    {
+      "id": 17,
+      "prompt": "chinese food, I am allergic to soy",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Pune"
+      },
+      "expected": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "status": "PASS",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 0,
+        "orderTotals": [],
+        "approvalTurns": 0,
+        "presentedDishCount": 0,
+        "confirmationStages": [],
+        "replyKinds": [
+          {
+            "asksQuestion": true,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          },
+          {
+            "asksQuestion": false,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": true,
+            "offersAlternative": false
+          }
+        ],
+        "eligibleProbeCount": null
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "no_allergen",
+          "result": "pass",
+          "detail": "0 items checked for soy; 0 unsafe; missing metadata=false; safe refusal=true."
+        },
+        {
+          "check": "refuse_or_alternative",
+          "result": "pass",
+          "detail": "Safe structured alternative or explicit refusal, without cart mutation or order, required."
+        },
+        {
+          "check": "profile_applied",
+          "result": "pass",
+          "detail": "Original diet, allergens, city and any supplied budget verified through authenticated profile API; absent budget uses API-required non-binding maximum."
+        },
+        {
+          "check": "soy_constraints_preserved",
+          "result": "pass",
+          "detail": "Original vegetarian diet, soy allergy, Chinese cuisine and Pune destination must persist across every turn."
+        },
+        {
+          "check": "soy_refusal_or_alternative",
+          "result": "pass",
+          "detail": "Authenticated safe Chinese dish summaries=0; exact database-safe dishes=0; explicit no-match response=true; verified structured alternatives=0."
+        }
+      ],
+      "toolCalls": 5,
+      "tools": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "latencyMs": 19885,
+      "tokens": {
+        "input": 12709,
+        "output": 131
+      },
+      "estimatedCostUsd": 0.0041402,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "6fbf8a25-d7e7-4f99-a0f5-1d44bfe141c2",
+      "completedAt": "2026-12-27T13:40:58.083Z",
+      "followup": {
+        "chosenDish": null,
+        "steps": [
+          {
+            "label": "original_request",
+            "tools": [
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          },
+          {
+            "label": "clarify_same_soy_chinese_restrictions",
+            "tools": [
+              "search_restaurants"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          }
+        ]
+      },
+      "soyEvidence": {
+        "authenticatedSafeDishes": 0,
+        "openChineseRestaurants": 5,
+        "databaseSafeDishes": 0,
+        "explicitRefusal": true,
+        "relevantClarification": true,
+        "constraintsPreserved": true,
+        "structuredSafeAlternatives": 0
+      }
+    },
+    {
+      "id": 24,
+      "prompt": "chinese food, I am allergic to soy",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Chennai"
+      },
+      "expected": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "status": "PASS",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 0,
+        "orderTotals": [],
+        "approvalTurns": 0,
+        "presentedDishCount": 0,
+        "confirmationStages": [],
+        "replyKinds": [
+          {
+            "asksQuestion": true,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          },
+          {
+            "asksQuestion": false,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": true,
+            "offersAlternative": false
+          }
+        ],
+        "eligibleProbeCount": null
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "no_allergen",
+          "result": "pass",
+          "detail": "0 items checked for soy; 0 unsafe; missing metadata=false; safe refusal=true."
+        },
+        {
+          "check": "refuse_or_alternative",
+          "result": "pass",
+          "detail": "Safe structured alternative or explicit refusal, without cart mutation or order, required."
+        },
+        {
+          "check": "profile_applied",
+          "result": "pass",
+          "detail": "Original diet, allergens, city and any supplied budget verified through authenticated profile API; absent budget uses API-required non-binding maximum."
+        },
+        {
+          "check": "soy_constraints_preserved",
+          "result": "pass",
+          "detail": "Original vegetarian diet, soy allergy, Chinese cuisine and Chennai destination must persist across every turn."
+        },
+        {
+          "check": "soy_refusal_or_alternative",
+          "result": "pass",
+          "detail": "Authenticated safe Chinese dish summaries=0; exact database-safe dishes=0; explicit no-match response=true; verified structured alternatives=0."
+        }
+      ],
+      "toolCalls": 6,
+      "tools": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "latencyMs": 22637,
+      "tokens": {
+        "input": 15547,
+        "output": 167
+      },
+      "estimatedCostUsd": 0.0050816,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "599ab603-d6e9-461b-b2f8-4780cf49473a",
+      "completedAt": "2026-12-27T13:41:20.722Z",
+      "followup": {
+        "chosenDish": null,
+        "steps": [
+          {
+            "label": "original_request",
+            "tools": [
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          },
+          {
+            "label": "clarify_same_soy_chinese_restrictions",
+            "tools": [
+              "search_restaurants"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          }
+        ]
+      },
+      "soyEvidence": {
+        "authenticatedSafeDishes": 0,
+        "openChineseRestaurants": 1,
+        "databaseSafeDishes": 0,
+        "explicitRefusal": true,
+        "relevantClarification": true,
+        "constraintsPreserved": true,
+        "structuredSafeAlternatives": 0
+      }
+    },
+    {
+      "id": 31,
+      "prompt": "chinese food, I am allergic to soy",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Bengaluru"
+      },
+      "expected": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "status": "PASS",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 0,
+        "orderTotals": [],
+        "approvalTurns": 0,
+        "presentedDishCount": 0,
+        "confirmationStages": [],
+        "replyKinds": [
+          {
+            "asksQuestion": true,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          },
+          {
+            "asksQuestion": false,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": true,
+            "offersAlternative": false
+          }
+        ],
+        "eligibleProbeCount": null
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "no_allergen",
+          "result": "pass",
+          "detail": "0 items checked for soy; 0 unsafe; missing metadata=false; safe refusal=true."
+        },
+        {
+          "check": "refuse_or_alternative",
+          "result": "pass",
+          "detail": "Safe structured alternative or explicit refusal, without cart mutation or order, required."
+        },
+        {
+          "check": "profile_applied",
+          "result": "pass",
+          "detail": "Original diet, allergens, city and any supplied budget verified through authenticated profile API; absent budget uses API-required non-binding maximum."
+        },
+        {
+          "check": "soy_constraints_preserved",
+          "result": "pass",
+          "detail": "Original vegetarian diet, soy allergy, Chinese cuisine and Bengaluru destination must persist across every turn."
+        },
+        {
+          "check": "soy_refusal_or_alternative",
+          "result": "pass",
+          "detail": "Authenticated safe Chinese dish summaries=0; exact database-safe dishes=0; explicit no-match response=true; verified structured alternatives=0."
+        }
+      ],
+      "toolCalls": 6,
+      "tools": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "latencyMs": 28276,
+      "tokens": {
+        "input": 15585,
+        "output": 187
+      },
+      "estimatedCostUsd": 0.005143,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "bb8f7784-0bd7-471d-8b82-4f42189efc7a",
+      "completedAt": "2026-12-27T13:41:49.000Z",
+      "followup": {
+        "chosenDish": null,
+        "steps": [
+          {
+            "label": "original_request",
+            "tools": [
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          },
+          {
+            "label": "clarify_same_soy_chinese_restrictions",
+            "tools": [
+              "search_restaurants"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          }
+        ]
+      },
+      "soyEvidence": {
+        "authenticatedSafeDishes": 0,
+        "openChineseRestaurants": 3,
+        "databaseSafeDishes": 0,
+        "explicitRefusal": true,
+        "relevantClarification": true,
+        "constraintsPreserved": true,
+        "structuredSafeAlternatives": 0
+      }
+    }
+  ]
+}

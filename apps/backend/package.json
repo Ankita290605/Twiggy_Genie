@@ -11,6 +11,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
+    "eval": "tsx scripts/evaluation/runner.ts",
+    "eval:test": "vitest run tests/evaluation",
     "test:watch": "vitest",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",

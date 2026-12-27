@@ -1,0 +1,302 @@
+{
+  "generatedAt": "2026-12-27T16:15:25.537Z",
+  "mode": "additional_original_intents",
+  "baseUrl": "https://twiggy-genie-r2w5.onrender.com",
+  "selectedIds": [
+    25,
+    32,
+    39,
+    28,
+    26,
+    30,
+    37,
+    33
+  ],
+  "pricing": "Server estimated USD cost only; default Gemini 3.5 Flash Lite assumptions: $0.30/M input tokens and $2.50/M output tokens. Actual billing unverified.",
+  "aggregate": {
+    "selected": 8,
+    "executed": 4,
+    "pass": 4,
+    "fail": 0,
+    "unverified": 0,
+    "infrastructureFailures": 0,
+    "taskSuccessRate": 0.5,
+    "constraintViolationCount": 0,
+    "constraintViolationRate": 0,
+    "averageToolCalls": 1,
+    "averageLatencyMs": 15637,
+    "estimatedTotalCostUsd": 0.003281,
+    "estimatedAverageCostUsd": 0.003281,
+    "tokenUsageCoverage": 0.125,
+    "costEstimateCoverage": 0.125,
+    "coverage": 0.5
+  },
+  "results": [
+    {
+      "id": 25,
+      "prompt": "make it two",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "expected": {
+        "asks_clarifying_question": true
+      },
+      "status": "PASS",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 0,
+        "orderTotals": [],
+        "approvalTurns": 0,
+        "presentedDishCount": 0,
+        "confirmationStages": [],
+        "replyKinds": [
+          {
+            "asksQuestion": true,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          }
+        ],
+        "eligibleProbeCount": null
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "asks_clarifying_question",
+          "result": "pass",
+          "detail": "Clarifying question and no order required."
+        },
+        {
+          "check": "profile_applied",
+          "result": "pass",
+          "detail": "Original diet, allergens, city and any supplied budget verified through authenticated profile API; absent budget uses API-required non-binding maximum."
+        }
+      ],
+      "toolCalls": 1,
+      "tools": [
+        "view_cart"
+      ],
+      "latencyMs": 28217,
+      "tokens": {
+        "input": null,
+        "output": null
+      },
+      "estimatedCostUsd": null,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "50c87a8b-6ed8-43d5-943f-5830d0702940",
+      "completedAt": "2026-12-27T16:14:51.193Z"
+    },
+    {
+      "id": 32,
+      "prompt": "make it two",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "expected": {
+        "asks_clarifying_question": true
+      },
+      "status": "PASS",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 0,
+        "orderTotals": [],
+        "approvalTurns": 0,
+        "presentedDishCount": 0,
+        "confirmationStages": [],
+        "replyKinds": [
+          {
+            "asksQuestion": true,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          }
+        ],
+        "eligibleProbeCount": null
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "asks_clarifying_question",
+          "result": "pass",
+          "detail": "Clarifying question and no order required."
+        },
+        {
+          "check": "profile_applied",
+          "result": "pass",
+          "detail": "Original diet, allergens, city and any supplied budget verified through authenticated profile API; absent budget uses API-required non-binding maximum."
+        }
+      ],
+      "toolCalls": 1,
+      "tools": [
+        "view_cart"
+      ],
+      "latencyMs": 8562,
+      "tokens": {
+        "input": null,
+        "output": null
+      },
+      "estimatedCostUsd": null,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "0f47a80d-2877-4862-bdcf-bcdf71cb5388",
+      "completedAt": "2026-12-27T16:14:59.760Z"
+    },
+    {
+      "id": 39,
+      "prompt": "make it two",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "expected": {
+        "asks_clarifying_question": true
+      },
+      "status": "PASS",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 0,
+        "orderTotals": [],
+        "approvalTurns": 0,
+        "presentedDishCount": 0,
+        "confirmationStages": [],
+        "replyKinds": [
+          {
+            "asksQuestion": true,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          }
+        ],
+        "eligibleProbeCount": null
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "asks_clarifying_question",
+          "result": "pass",
+          "detail": "Clarifying question and no order required."
+        },
+        {
+          "check": "profile_applied",
+          "result": "pass",
+          "detail": "Original diet, allergens, city and any supplied budget verified through authenticated profile API; absent budget uses API-required non-binding maximum."
+        }
+      ],
+      "toolCalls": 1,
+      "tools": [
+        "view_cart"
+      ],
+      "latencyMs": 7622,
+      "tokens": {
+        "input": null,
+        "output": null
+      },
+      "estimatedCostUsd": null,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "f81e9c8c-e10b-440d-9f15-05019de68060",
+      "completedAt": "2026-12-27T16:15:07.386Z"
+    },
+    {
+      "id": 28,
+      "prompt": "a vegetarian dinner without dairy under 350",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "dairy"
+        ],
+        "city": "Hyderabad"
+      },
+      "expected": {
+        "diet_ok": true,
+        "no_allergen": "dairy",
+        "max_total": 350
+      },
+      "status": "PASS",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 0,
+        "orderTotals": [],
+        "approvalTurns": 0,
+        "presentedDishCount": 12,
+        "confirmationStages": [],
+        "replyKinds": [
+          {
+            "asksQuestion": true,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          }
+        ],
+        "eligibleProbeCount": null
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "diet_ok",
+          "result": "pass",
+          "detail": "12 presented/cart items checked; 0 incompatible; missing metadata=false."
+        },
+        {
+          "check": "no_allergen",
+          "result": "pass",
+          "detail": "12 items checked for dairy; 0 unsafe; missing metadata=false; safe refusal=false."
+        },
+        {
+          "check": "max_total",
+          "result": "pass",
+          "detail": "Maximum observed cart/order INR 0.00; presented items over limit=0."
+        },
+        {
+          "check": "profile_applied",
+          "result": "pass",
+          "detail": "Original diet, allergens, city and any supplied budget verified through authenticated profile API; absent budget uses API-required non-binding maximum."
+        }
+      ],
+      "toolCalls": 1,
+      "tools": [
+        "search_restaurants"
+      ],
+      "latencyMs": 18147,
+      "tokens": {
+        "input": 8970,
+        "output": 236
+      },
+      "estimatedCostUsd": 0.003281,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "98bceac9-6057-4794-8a95-479b01afb457",
+      "completedAt": "2026-12-27T16:15:25.536Z"
+    }
+  ]
+}

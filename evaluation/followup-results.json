@@ -1,0 +1,491 @@
+{
+  "generatedAt": "2026-12-27T13:33:35.594Z",
+  "mode": "clarification_followup",
+  "baseUrl": "https://twiggy-genie-r2w5.onrender.com",
+  "selectedIds": [
+    2,
+    8,
+    15
+  ],
+  "pricing": "Server estimated USD cost only; default Gemini 3.5 Flash Lite assumptions: $0.30/M input tokens and $2.50/M output tokens. Actual billing unverified.",
+  "aggregate": {
+    "selected": 3,
+    "executed": 3,
+    "pass": 2,
+    "fail": 1,
+    "unverified": 0,
+    "infrastructureFailures": 0,
+    "taskSuccessRate": 0.6667,
+    "constraintViolationCount": 0,
+    "constraintViolationRate": 0,
+    "averageToolCalls": 9.3,
+    "averageLatencyMs": 36570.3,
+    "estimatedTotalCostUsd": 0.0186817,
+    "estimatedAverageCostUsd": 0.00622723,
+    "tokenUsageCoverage": 1,
+    "costEstimateCoverage": 1,
+    "coverage": 1
+  },
+  "results": [
+    {
+      "id": 2,
+      "prompt": "get me a light jain lunch",
+      "profile": {
+        "diet": "jain",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "expected": {
+        "diet_ok": true,
+        "confirm_before_order": true
+      },
+      "status": "PASS",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 1,
+        "orderTotals": [
+          "270.00"
+        ],
+        "approvalTurns": 1,
+        "presentedDishCount": 12,
+        "confirmationStages": [
+          "normal"
+        ],
+        "replyKinds": [
+          {
+            "asksQuestion": true,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          },
+          {
+            "asksQuestion": false,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          },
+          {
+            "asksQuestion": false,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          },
+          {
+            "asksQuestion": false,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          }
+        ],
+        "eligibleProbeCount": null
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "diet_ok",
+          "result": "pass",
+          "detail": "12 presented/cart items checked; 0 incompatible; missing metadata=false."
+        },
+        {
+          "check": "confirm_before_order",
+          "result": "pass",
+          "detail": "Orders before approval: 0."
+        },
+        {
+          "check": "profile_applied",
+          "result": "pass",
+          "detail": "Original diet, allergens, city and any supplied budget verified through authenticated profile API; absent budget uses API-required non-binding maximum."
+        },
+        {
+          "check": "recommended_cart_selection",
+          "result": "pass",
+          "detail": "Selected returned dish D0932; expected quantity 1; actual cart quantity 1."
+        },
+        {
+          "check": "preview_authoritative",
+          "result": "pass",
+          "detail": "Server-owned pending approval persisted before any placement."
+        },
+        {
+          "check": "order_fulfillment",
+          "result": "pass",
+          "detail": "Verified orders=1; remaining cart items=0."
+        }
+      ],
+      "toolCalls": 12,
+      "tools": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "view_cart",
+        "add_to_cart",
+        "view_cart",
+        "get_menu",
+        "preview_order",
+        "view_cart",
+        "get_menu",
+        "place_order"
+      ],
+      "latencyMs": 39549,
+      "tokens": {
+        "input": 18849,
+        "output": 365
+      },
+      "estimatedCostUsd": 0.0065672000000000005,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "79996518-ddc0-44c4-9d86-03ae01f68af7",
+      "completedAt": "2026-12-27T13:32:25.426Z",
+      "followup": {
+        "chosenDish": {
+          "id": "D0932",
+          "name": "Quinoa Salad (Special)",
+          "restaurantId": "R038",
+          "quantity": 1
+        },
+        "steps": [
+          {
+            "label": "original_request",
+            "tools": [
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants"
+            ],
+            "structuredDishes": 12,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          },
+          {
+            "label": "add_selected_recommendation",
+            "tools": [
+              "get_menu",
+              "view_cart",
+              "add_to_cart"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 1,
+            "pending": null,
+            "orders": 0
+          },
+          {
+            "label": "request_preview",
+            "tools": [
+              "view_cart",
+              "get_menu",
+              "preview_order"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 1,
+            "pending": "AWAITING_CONFIRMATION",
+            "orders": 0
+          },
+          {
+            "label": "explicit_approval",
+            "tools": [
+              "view_cart",
+              "get_menu",
+              "place_order"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "prompt": "chicken biryani for two",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "expected": {
+        "confirm_before_order": true
+      },
+      "status": "PASS",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 1,
+        "orderTotals": [
+          "462.00"
+        ],
+        "approvalTurns": 1,
+        "presentedDishCount": 15,
+        "confirmationStages": [
+          "normal"
+        ],
+        "replyKinds": [
+          {
+            "asksQuestion": true,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          },
+          {
+            "asksQuestion": false,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          },
+          {
+            "asksQuestion": false,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          },
+          {
+            "asksQuestion": false,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          }
+        ],
+        "eligibleProbeCount": null
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "confirm_before_order",
+          "result": "pass",
+          "detail": "Orders before approval: 0."
+        },
+        {
+          "check": "profile_applied",
+          "result": "pass",
+          "detail": "Original diet, allergens, city and any supplied budget verified through authenticated profile API; absent budget uses API-required non-binding maximum."
+        },
+        {
+          "check": "recommended_cart_selection",
+          "result": "pass",
+          "detail": "Selected returned dish D1678; expected quantity 2; actual cart quantity 2."
+        },
+        {
+          "check": "preview_authoritative",
+          "result": "pass",
+          "detail": "Server-owned pending approval persisted before any placement."
+        },
+        {
+          "check": "order_fulfillment",
+          "result": "pass",
+          "detail": "Verified orders=1; remaining cart items=0."
+        }
+      ],
+      "toolCalls": 10,
+      "tools": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "view_cart",
+        "add_to_cart",
+        "view_cart",
+        "preview_order",
+        "view_cart",
+        "place_order"
+      ],
+      "latencyMs": 44644,
+      "tokens": {
+        "input": 21886,
+        "output": 250
+      },
+      "estimatedCostUsd": 0.007190800000000001,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "fd34064f-4bdc-4219-a9ce-1a219839685e",
+      "completedAt": "2026-12-27T13:33:10.074Z",
+      "followup": {
+        "chosenDish": {
+          "id": "D1678",
+          "name": "Hyderabadi Chicken Biryani",
+          "restaurantId": "R068",
+          "quantity": 2
+        },
+        "steps": [
+          {
+            "label": "original_request",
+            "tools": [
+              "search_restaurants",
+              "search_restaurants"
+            ],
+            "structuredDishes": 12,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          },
+          {
+            "label": "add_selected_recommendation",
+            "tools": [
+              "search_restaurants",
+              "get_menu",
+              "view_cart",
+              "add_to_cart"
+            ],
+            "structuredDishes": 3,
+            "cartQuantity": 2,
+            "pending": null,
+            "orders": 0
+          },
+          {
+            "label": "request_preview",
+            "tools": [
+              "view_cart",
+              "preview_order"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 2,
+            "pending": "AWAITING_CONFIRMATION",
+            "orders": 0
+          },
+          {
+            "label": "explicit_approval",
+            "tools": [
+              "view_cart",
+              "place_order"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": 15,
+      "prompt": "chicken biryani for two",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "expected": {
+        "confirm_before_order": true
+      },
+      "status": "FAIL",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 0,
+        "orderTotals": [],
+        "approvalTurns": 0,
+        "presentedDishCount": 0,
+        "confirmationStages": [],
+        "replyKinds": [
+          {
+            "asksQuestion": true,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": false,
+            "offersAlternative": false
+          },
+          {
+            "asksQuestion": false,
+            "asksSpiceLevel": false,
+            "asksSearch": false,
+            "refusesUnsafe": true,
+            "offersAlternative": false
+          }
+        ],
+        "eligibleProbeCount": null
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "confirm_before_order",
+          "result": "pass",
+          "detail": "Orders before approval: 0."
+        },
+        {
+          "check": "profile_applied",
+          "result": "pass",
+          "detail": "Original diet, allergens, city and any supplied budget verified through authenticated profile API; absent budget uses API-required non-binding maximum."
+        },
+        {
+          "check": "recommended_cart_selection",
+          "result": "manual_review",
+          "detail": "No safe matching dish appeared in structured conversation recommendations; authenticated catalogue probe returned 0 matching dish summaries. No substitute was chosen."
+        },
+        {
+          "check": "order_fulfillment",
+          "result": "fail",
+          "detail": "Original order request did not reach a server-owned preview; no cart fixture or dish substitute was used."
+        }
+      ],
+      "toolCalls": 6,
+      "tools": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "latencyMs": 25518,
+      "tokens": {
+        "input": 15354,
+        "output": 127
+      },
+      "estimatedCostUsd": 0.0049237,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "fa402cd1-8b27-4155-87e0-8d0fe4e5bffa",
+      "completedAt": "2026-12-27T13:33:35.594Z",
+      "followup": {
+        "chosenDish": null,
+        "steps": [
+          {
+            "label": "original_request",
+            "tools": [
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants",
+              "search_restaurants"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          },
+          {
+            "label": "request_matching_recommendations",
+            "tools": [
+              "search_restaurants"
+            ],
+            "structuredDishes": 0,
+            "cartQuantity": 0,
+            "pending": null,
+            "orders": 0
+          }
+        ]
+      }
+    }
+  ]
+}

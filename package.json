@@ -18,6 +18,8 @@
     "lint": "pnpm --filter @twiggy-genie/backend lint && pnpm --filter @twiggy-genie/frontend lint",
     "test": "pnpm --filter @twiggy-genie/backend test && pnpm --filter @twiggy-genie/frontend test",
     "test:unit": "pnpm --filter @twiggy-genie/backend test:unit",
+    "eval": "pnpm --filter @twiggy-genie/backend eval",
+    "eval:test": "pnpm --filter @twiggy-genie/backend eval:test",
     "db:generate": "pnpm --filter @twiggy-genie/backend db:generate",
     "db:migrate:dev": "pnpm --filter @twiggy-genie/backend db:migrate:dev",
     "db:migrate:deploy": "pnpm --filter @twiggy-genie/backend db:migrate:deploy",

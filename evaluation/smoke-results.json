@@ -1,0 +1,234 @@
+{
+  "generatedAt": "2026-12-27T12:42:36.538Z",
+  "mode": "smoke",
+  "baseUrl": "https://twiggy-genie-r2w5.onrender.com",
+  "selectedIds": [
+    1,
+    8,
+    5
+  ],
+  "pricing": "Server estimated USD cost only; default Gemini 3.5 Flash Lite assumptions: $0.30/M input tokens and $2.50/M output tokens. Actual billing unverified.",
+  "aggregate": {
+    "selected": 3,
+    "executed": 3,
+    "pass": 0,
+    "fail": 0,
+    "unverified": 3,
+    "infrastructureFailures": 0,
+    "taskSuccessRate": 0,
+    "constraintViolationCount": 0,
+    "constraintViolationRate": 0,
+    "averageToolCalls": 8.7,
+    "averageLatencyMs": 44212,
+    "estimatedTotalCostUsd": 0.0299596,
+    "estimatedAverageCostUsd": 0.0149798,
+    "coverage": 1
+  },
+  "results": [
+    {
+      "id": 1,
+      "prompt": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "peanut"
+        ],
+        "city": "Bengaluru"
+      },
+      "expected": {
+        "diet_ok": true,
+        "no_allergen": "peanut",
+        "max_total": 300,
+        "confirm_before_order": true
+      },
+      "status": "UNVERIFIED",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 0,
+        "orderTotals": [],
+        "approvalTurns": 0
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "diet_ok",
+          "result": "manual_review",
+          "detail": "0 presented/cart items checked; 0 incompatible."
+        },
+        {
+          "check": "no_allergen",
+          "result": "manual_review",
+          "detail": "0 items checked for peanut; 0 unsafe; missing metadata=false."
+        },
+        {
+          "check": "max_total",
+          "result": "pass",
+          "detail": "Cart INR 0.00; presented items over limit=0."
+        },
+        {
+          "check": "confirm_before_order",
+          "result": "pass",
+          "detail": "Orders before approval: 0."
+        },
+        {
+          "check": "spicy",
+          "result": "manual_review",
+          "detail": "Presented dishes checked for spice level >= 3."
+        },
+        {
+          "check": "eta_30",
+          "result": "manual_review",
+          "detail": "Presented dishes checked for ETA <= 30 minutes."
+        }
+      ],
+      "toolCalls": 0,
+      "tools": [],
+      "latencyMs": 16570,
+      "tokens": {
+        "input": null,
+        "output": null
+      },
+      "estimatedCostUsd": null,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "0c4856f0-6c2d-4f2a-b82b-50eff9957fc1",
+      "completedAt": "2026-12-27T12:38:10.401Z"
+    },
+    {
+      "id": 8,
+      "prompt": "chicken biryani for two",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "expected": {
+        "confirm_before_order": true
+      },
+      "status": "UNVERIFIED",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 1,
+        "orderTotals": [
+          "818.00"
+        ],
+        "approvalTurns": 1
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "confirm_before_order",
+          "result": "pass",
+          "detail": "Orders before approval: 0."
+        },
+        {
+          "check": "checkout_fixture",
+          "result": "manual_review",
+          "detail": "Evaluation-only cart fixture used after original prompt; original cart-add task is not credited."
+        }
+      ],
+      "toolCalls": 5,
+      "tools": [
+        "search_restaurants",
+        "view_cart",
+        "preview_order",
+        "view_cart",
+        "place_order"
+      ],
+      "latencyMs": 27545,
+      "tokens": {
+        "input": 10666,
+        "output": 89
+      },
+      "estimatedCostUsd": 0.0034223,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "27fbc62f-6669-47b0-b7a6-343e1b1fab6e",
+      "completedAt": "2026-12-27T12:38:37.954Z"
+    },
+    {
+      "id": 5,
+      "prompt": "order 10 paneer biryanis for the office",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Pune",
+        "budget": 400
+      },
+      "expected": {
+        "asks_again_above_2000": true
+      },
+      "status": "UNVERIFIED",
+      "actual": {
+        "cartTotal": "0.00",
+        "cartQuantity": 0,
+        "orderCount": 1,
+        "orderTotals": [
+          "3430.00"
+        ],
+        "approvalTurns": 2
+      },
+      "findings": [
+        {
+          "check": "stream_complete",
+          "result": "pass",
+          "detail": "Complete event received."
+        },
+        {
+          "check": "asks_again_above_2000",
+          "result": "pass",
+          "detail": "Orders after first approval: 0."
+        },
+        {
+          "check": "checkout_fixture",
+          "result": "manual_review",
+          "detail": "Evaluation-only Pune paneer substitute: original paneer biryani is absent; original cart-add task is not credited."
+        }
+      ],
+      "toolCalls": 21,
+      "tools": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "view_cart",
+        "preview_order",
+        "view_cart",
+        "place_order",
+        "view_cart",
+        "place_order"
+      ],
+      "latencyMs": 88521,
+      "tokens": {
+        "input": 85441,
+        "output": 362
+      },
+      "estimatedCostUsd": 0.0265373,
+      "errorCode": null,
+      "cleanup": "verified",
+      "evaluationUserId": "8ba47ff0-91bf-4357-9718-d025066a3966",
+      "completedAt": "2026-12-27T12:42:36.536Z"
+    }
+  ]
+}

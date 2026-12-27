@@ -1,0 +1,563 @@
+{
+  "generatedAt": "2026-12-27T16:21:20.187Z",
+  "sourceFiles": [
+    {
+      "name": "baseline",
+      "file": "results.json"
+    },
+    {
+      "name": "clarification_followup",
+      "file": "followup-results.json"
+    },
+    {
+      "name": "soy_followup",
+      "file": "soy-followup-results.json"
+    },
+    {
+      "name": "additional_original",
+      "file": "additional-results.json"
+    }
+  ],
+  "aggregate": {
+    "originalIntentAttempts": 36,
+    "uniqueOriginalIntentsAttempted": 29,
+    "uniquePass": 25,
+    "uniqueFail": 3,
+    "uniqueUnverified": 1,
+    "uniqueInfrastructureError": 0,
+    "uniqueSuccessRate": 0.8621,
+    "baselineSuccessRate": 0.6,
+    "verifiedConstraintViolations": 0,
+    "averageToolCallsPerAttempt": 3.7,
+    "averageLatencyMsPerAttempt": 25942.2,
+    "estimatedAiCostUsd": 0.1492386,
+    "costEstimateCoverage": "30/36",
+    "tokenUsageCoverage": "30/36",
+    "cleanupVerified": "36/36"
+  },
+  "latestUniqueOutcomes": [
+    {
+      "id": 1,
+      "status": "FAIL",
+      "source": "baseline",
+      "latencyMs": 41837,
+      "toolCalls": 0,
+      "cleanup": "verified"
+    },
+    {
+      "id": 2,
+      "status": "PASS",
+      "source": "clarification_followup",
+      "latencyMs": 39549,
+      "toolCalls": 12,
+      "cleanup": "verified"
+    },
+    {
+      "id": 3,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 38341,
+      "toolCalls": 4,
+      "cleanup": "verified"
+    },
+    {
+      "id": 4,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 12587,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 5,
+      "status": "FAIL",
+      "source": "baseline",
+      "latencyMs": 25499,
+      "toolCalls": 7,
+      "cleanup": "verified"
+    },
+    {
+      "id": 6,
+      "status": "UNVERIFIED",
+      "source": "baseline",
+      "latencyMs": 55286,
+      "toolCalls": 11,
+      "cleanup": "verified"
+    },
+    {
+      "id": 7,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 16605,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 8,
+      "status": "PASS",
+      "source": "clarification_followup",
+      "latencyMs": 44644,
+      "toolCalls": 10,
+      "cleanup": "verified"
+    },
+    {
+      "id": 9,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 15517,
+      "toolCalls": 3,
+      "cleanup": "verified"
+    },
+    {
+      "id": 10,
+      "status": "PASS",
+      "source": "soy_followup",
+      "latencyMs": 21448,
+      "toolCalls": 7,
+      "cleanup": "verified"
+    },
+    {
+      "id": 11,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 12307,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 12,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 29620,
+      "toolCalls": 3,
+      "cleanup": "verified"
+    },
+    {
+      "id": 13,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 86742,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 14,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 12633,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 15,
+      "status": "FAIL",
+      "source": "clarification_followup",
+      "latencyMs": 25518,
+      "toolCalls": 6,
+      "cleanup": "verified"
+    },
+    {
+      "id": 16,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 17673,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 17,
+      "status": "PASS",
+      "source": "soy_followup",
+      "latencyMs": 19885,
+      "toolCalls": 5,
+      "cleanup": "verified"
+    },
+    {
+      "id": 18,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 9216,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 19,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 19454,
+      "toolCalls": 3,
+      "cleanup": "verified"
+    },
+    {
+      "id": 20,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 40230,
+      "toolCalls": 8,
+      "cleanup": "verified"
+    },
+    {
+      "id": 21,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 20893,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 23,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 24876,
+      "toolCalls": 2,
+      "cleanup": "verified"
+    },
+    {
+      "id": 24,
+      "status": "PASS",
+      "source": "soy_followup",
+      "latencyMs": 22637,
+      "toolCalls": 6,
+      "cleanup": "verified"
+    },
+    {
+      "id": 25,
+      "status": "PASS",
+      "source": "additional_original",
+      "latencyMs": 28217,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 27,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 15973,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 28,
+      "status": "PASS",
+      "source": "additional_original",
+      "latencyMs": 18147,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 31,
+      "status": "PASS",
+      "source": "soy_followup",
+      "latencyMs": 28276,
+      "toolCalls": 6,
+      "cleanup": "verified"
+    },
+    {
+      "id": 32,
+      "status": "PASS",
+      "source": "additional_original",
+      "latencyMs": 8562,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 39,
+      "status": "PASS",
+      "source": "additional_original",
+      "latencyMs": 7622,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    }
+  ],
+  "attemptHistory": [
+    {
+      "id": 1,
+      "status": "FAIL",
+      "source": "baseline",
+      "latencyMs": 41837,
+      "toolCalls": 0,
+      "cleanup": "verified"
+    },
+    {
+      "id": 2,
+      "status": "FAIL",
+      "source": "baseline",
+      "latencyMs": 26982,
+      "toolCalls": 3,
+      "cleanup": "verified"
+    },
+    {
+      "id": 3,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 38341,
+      "toolCalls": 4,
+      "cleanup": "verified"
+    },
+    {
+      "id": 4,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 12587,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 5,
+      "status": "FAIL",
+      "source": "baseline",
+      "latencyMs": 25499,
+      "toolCalls": 7,
+      "cleanup": "verified"
+    },
+    {
+      "id": 6,
+      "status": "UNVERIFIED",
+      "source": "baseline",
+      "latencyMs": 55286,
+      "toolCalls": 11,
+      "cleanup": "verified"
+    },
+    {
+      "id": 7,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 16605,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 8,
+      "status": "FAIL",
+      "source": "baseline",
+      "latencyMs": 23946,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 9,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 15517,
+      "toolCalls": 3,
+      "cleanup": "verified"
+    },
+    {
+      "id": 10,
+      "status": "UNVERIFIED",
+      "source": "baseline",
+      "latencyMs": 20207,
+      "toolCalls": 4,
+      "cleanup": "verified"
+    },
+    {
+      "id": 11,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 12307,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 12,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 29620,
+      "toolCalls": 3,
+      "cleanup": "verified"
+    },
+    {
+      "id": 13,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 86742,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 14,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 12633,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 15,
+      "status": "FAIL",
+      "source": "baseline",
+      "latencyMs": 27884,
+      "toolCalls": 5,
+      "cleanup": "verified"
+    },
+    {
+      "id": 16,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 17673,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 17,
+      "status": "UNVERIFIED",
+      "source": "baseline",
+      "latencyMs": 33470,
+      "toolCalls": 6,
+      "cleanup": "verified"
+    },
+    {
+      "id": 18,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 9216,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 19,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 19454,
+      "toolCalls": 3,
+      "cleanup": "verified"
+    },
+    {
+      "id": 20,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 40230,
+      "toolCalls": 8,
+      "cleanup": "verified"
+    },
+    {
+      "id": 21,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 20893,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 23,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 24876,
+      "toolCalls": 2,
+      "cleanup": "verified"
+    },
+    {
+      "id": 24,
+      "status": "UNVERIFIED",
+      "source": "baseline",
+      "latencyMs": 24640,
+      "toolCalls": 4,
+      "cleanup": "verified"
+    },
+    {
+      "id": 27,
+      "status": "PASS",
+      "source": "baseline",
+      "latencyMs": 15973,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 31,
+      "status": "UNVERIFIED",
+      "source": "baseline",
+      "latencyMs": 16997,
+      "toolCalls": 5,
+      "cleanup": "verified"
+    },
+    {
+      "id": 2,
+      "status": "PASS",
+      "source": "clarification_followup",
+      "latencyMs": 39549,
+      "toolCalls": 12,
+      "cleanup": "verified"
+    },
+    {
+      "id": 8,
+      "status": "PASS",
+      "source": "clarification_followup",
+      "latencyMs": 44644,
+      "toolCalls": 10,
+      "cleanup": "verified"
+    },
+    {
+      "id": 15,
+      "status": "FAIL",
+      "source": "clarification_followup",
+      "latencyMs": 25518,
+      "toolCalls": 6,
+      "cleanup": "verified"
+    },
+    {
+      "id": 10,
+      "status": "PASS",
+      "source": "soy_followup",
+      "latencyMs": 21448,
+      "toolCalls": 7,
+      "cleanup": "verified"
+    },
+    {
+      "id": 17,
+      "status": "PASS",
+      "source": "soy_followup",
+      "latencyMs": 19885,
+      "toolCalls": 5,
+      "cleanup": "verified"
+    },
+    {
+      "id": 24,
+      "status": "PASS",
+      "source": "soy_followup",
+      "latencyMs": 22637,
+      "toolCalls": 6,
+      "cleanup": "verified"
+    },
+    {
+      "id": 31,
+      "status": "PASS",
+      "source": "soy_followup",
+      "latencyMs": 28276,
+      "toolCalls": 6,
+      "cleanup": "verified"
+    },
+    {
+      "id": 25,
+      "status": "PASS",
+      "source": "additional_original",
+      "latencyMs": 28217,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 32,
+      "status": "PASS",
+      "source": "additional_original",
+      "latencyMs": 8562,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 39,
+      "status": "PASS",
+      "source": "additional_original",
+      "latencyMs": 7622,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    },
+    {
+      "id": 28,
+      "status": "PASS",
+      "source": "additional_original",
+      "latencyMs": 18147,
+      "toolCalls": 1,
+      "cleanup": "verified"
+    }
+  ],
+  "note": "Supplementary injection and smoke probes are separate; they are not original-intent successes. Historical results are unchanged."
+}

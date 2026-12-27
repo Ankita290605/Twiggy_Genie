@@ -1,6 +1,6 @@
-# Production deployment preparation (Phase 7.2A)
+# Production deployment and operations
 
-The frontend and backend were manually deployed before this correction. The supplied public origins are `https://twiggy-genie-lyart-xi.vercel.app` and `https://twiggy-genie-r2w5.onrender.com`. Dashboard settings remain unverified. Use this procedure to correct those services: one Vercel Hobby frontend, one Render Free Node web service in Frankfurt, and the existing Supabase PostgreSQL project in Ireland. Do not reseed the catalogue. Verify the backend before updating the frontend's routing URL. Credentials shown in shared diagnostics must be rotated before production is considered secure.
+The public origins are `https://twiggy-genie-lyart-xi.vercel.app` and `https://twiggy-genie-r2w5.onrender.com`. The Render build/start settings below were supplied from the dashboard and its deployment logs; Vercel settings still require dashboard review. On 27 December 2026, bounded live checks returned HTTP 200 for the backend `/api/health`, frontend `/`, and Vercel-proxied `/api/health`. These checks establish URL reachability and the API rewrite, not every authenticated browser flow or the revision of a later documentation-only deployment. The existing Supabase catalogue must not be reseeded for deployment.
 
 ## Render backend dashboard
 

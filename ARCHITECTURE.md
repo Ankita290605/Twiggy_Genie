@@ -2,7 +2,27 @@
 
 ## Architectural Overview
 
-Twiggy Genie is a **feature-based modular monolith** inside a pnpm workspace. Phase 1 implements authentication, profiles, evaluation access, and the database foundation. Phase 2 adds the commerce backend. Phase 3 adds an authenticated MCP adapter over the same services and domain utilities. Phase 4 adds a Gemini agent that uses this adapter through a real authenticated MCP client. Phase 5 adds a React frontend over the existing server APIs. Phase 6 strengthens the existing safety boundaries and adversarial coverage.
+Twiggy Genie is a **feature-based modular monolith** inside a pnpm workspace. It contains authentication, PostgreSQL-backed commerce, an authenticated MCP adapter, a Gemini conversational agent, a React frontend, and a separate production evaluation harness. The current deployment and evaluation outcome are recorded in [the submission checklist](docs/SUBMISSION_CHECKLIST.md) and [consolidated report](evaluation/CONSOLIDATED_REPORT.md). Phase-specific findings below are historical checkpoints.
+
+```mermaid
+flowchart LR
+  Browser[React frontend on Vercel] -->|same-origin /api proxy; HttpOnly cookie| API[Express backend on Render]
+  Eval[Evaluation runner] -->|evaluation JWT; Genie stream| API
+  Client[External MCP client] -->|bearer JWT; Streamable HTTP| MCP[Authenticated MCP adapter]
+  API --> Auth[Auth and profile services]
+  API --> Genie[Genie agent and conversation state]
+  Genie -->|Gemini model calls| Gemini[Gemini API]
+  Genie -->|request-scoped bearer client| MCP
+  MCP --> Commerce[Shared restaurant, cart and order services]
+  API --> Commerce
+  Auth --> Prisma[Prisma client]
+  Genie --> Prisma
+  Commerce --> Prisma
+  Prisma --> DB[(Supabase PostgreSQL)]
+  API -->|tracking SSE| Browser
+```
+
+The browser's deterministic cart controls call guarded backend services; AI-driven commerce uses authenticated MCP tools. Server-owned conversation state holds checkout approval challenges. Commerce validates ownership, diet, allergens, budget, cart version and expiry before placement, with a second explicit approval above INR 2,000. The evaluation runner is outside production request handling and never supplies substitute dishes for scored original intents.
 
 ### Phase 1 (Implemented)
 
@@ -29,9 +49,10 @@ The configured database contains 120 restaurants and 3,000 dishes across 6 citie
 - Eleven tools have Zod input/output schemas, JSON text and structured success results, domain `isError` results, and read-only/mutation annotations. Restaurant descriptions are omitted from MCP outputs. Existing safety, cart versioning, confirmation, and order ownership checks stay in shared services.
 - The endpoint enforces the configured Origin allowlist for browser requests, the existing 100 KB JSON limit, and a dedicated in-memory rate limit. GET and DELETE return 405 in stateless mode.
 
-### Planned Phases
+### Evaluation (implemented)
 
-- Evaluation harness consuming `dataset/intents.json`.
+- `apps/backend/scripts/evaluation` consumes the original 40-intent dataset. The frozen 25-intent baseline, clarification and soy follow-ups, and four additional original intents are separate immutable reports. Results are checkpointed after each production intent and the temporary evaluation user is deleted after verification.
+- The consolidated outcome is 25 PASS among 29 distinct original intents attempted (36 attempts), with zero verified constraint violations. Original injection intent 6 is unverified; a separate live R023 probe passed and is not counted as an original-intent pass. Original high-value intent 5 failed on catalogue availability; a separate smoke run established two-approval mechanics without crediting that intent.
 
 ### Phase 4 (Implemented)
 
@@ -72,14 +93,14 @@ The configured database contains 120 restaurants and 3,000 dishes across 6 citie
 - Runtime Prisma uses one client with the Supabase transaction pooler on port 6543 and `pgbouncer=true`; migrations use the direct/session pooler on port 5432. No explicit connection limit or pool timeout is configured. Single read-only probes succeeded in 2.625 and 2.298 seconds respectively. Prior intermittent `P1001` was not reproduced; available data cannot distinguish network, Supabase, pooler, or connection-acquisition causes. The transaction timeout remains 20 seconds.
 - One live account produced REST wall times of 9.511 seconds for discovery, 2.087 for cart read, 11.032 for cart add, and 10.733 for preview, with 17, 13, 26 and 20 Prisma query events respectively. Event-duration sums can overlap and do not isolate application processing. A separate corrected-client handshake took 12.198 seconds versus 7.539 seconds before the fix; these variable remote samples do not establish a performance improvement. Both temporary evaluation accounts were deleted without placing orders. The combined suite passed 124 tests with zero failures and 3 isolated PostgreSQL tests skipped; typecheck, lint and build passed. Deployment-region performance work remains Phase 7.2.
 
-### Phase 7.2A (Deployment preparation in working tree)
+### Phase 7.2A (historical deployment preparation)
 
 - Render Free in Frankfurt runs the existing compiled Express process on `0.0.0.0:${PORT}`. The root pnpm workspace uses Node 22, a frozen lockfile, Prisma Client generation, and a backend-only TypeScript build. Runtime Prisma uses the existing Supabase transaction pooler; the direct/session URL remains for Prisma migrations. Existing migrations are applied once by an operator, never by every build or start. `/api/health` checks Supabase and the existing simulator starts with the backend process.
 - Vercel Hobby serves `apps/frontend/dist`. Its routing configuration sends `/api/*` to `BACKEND_URL` (the actual Render HTTPS origin set in Vercel project settings) before static files and React Router's `index.html` fallback. The browser's API URL stays same-origin; the backend keeps Secure, HttpOnly, SameSite=Strict host-only cookies, exact trusted Origin validation, credentialed CORS, and CSRF checks. API responses are private/no-store to prevent an external rewrite cache from storing user data. `VITE_API_ORIGIN` remains unset. Proxy cookie/Origin behavior needs real deployment verification.
 - Genie uses the default authenticated loopback `/mcp` URL in the same Render process, avoiding public network routing for its own tool calls. The public `/mcp` endpoint remains bearer-only and stateless with 13 tools. AI SDK streaming and order-status SSE remain within the existing Node process; reconnect/reconciliation handles interrupted tracking, but Render Free sleep/restart and Vercel proxy streaming are unverified. See [deployment settings](docs/DEPLOYMENT.md).
 - Local production-mode verification generated Prisma Client, built both apps, started the compiled backend with the simulator disabled, and received a healthy database response. The frontend bundle contained no localhost API endpoint or configured backend secret value. The combined suite passed 125 tests with zero failures and three isolated PostgreSQL tests skipped; typecheck, lint and build passed. The existing live Render/Vercel service settings and end-to-end flows remain unverified.
 
-### Phase 7.2 consolidated corrections (uncommitted)
+### Phase 7.2 consolidated corrections (historical verification)
 
 - `GenieService` uses authenticated current-cart data to resolve quantity references. A proposed cart edit has a separate bounded server-owned confirmation record with dish, quantity, cart version, and expiry. The existing order preview state retains authority for one-turn and high-value two-turn checkout; model prose is never treated as a successful commerce result. Commerce services continue atomic validation and ownership checks. The guarded MCP path remains mandatory for AI-driven mutations.
 - Assistant message JSON now owns sanitized tool activity and bounded catalogue presentation parts. React renders these parts with their original assistant turn, marks historic recommendations, and revalidates all later mutations. Conversation switching aborts old streams. No new table or dependency was added.
