@@ -1,10 +1,27 @@
 import { createApp } from './app.js';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { getEnv } from './config/env.js';
 import { logger } from './config/logger.js';
 import { disconnectPrisma, getPrisma, verifyDatabaseConnection } from './config/prisma.js';
 
 async function bootstrap(): Promise<void> {
   const env = getEnv();
+  try {
+    const info = JSON.parse(readFileSync(new URL('./build-info.json', import.meta.url), 'utf8')) as {
+      commit?: string; compiledGenieSha256?: string; explicitMenuRoutePresent?: boolean;
+    };
+    const compiled = readFileSync(new URL('./modules/genie/genie.service.js', import.meta.url));
+    const hash = createHash('sha256').update(compiled).digest('hex');
+    logger.info('Backend artifact identity.', {
+      commit: info.commit ?? 'unavailable',
+      genieArtifactSha256Prefix: hash.slice(0, 12),
+      manifestMatchesArtifact: info.compiledGenieSha256 === hash,
+      explicitMenuRoutePresent: info.explicitMenuRoutePresent === true && compiled.includes('explicitMenuRequest(requested)'),
+    });
+  } catch (error) {
+    logger.warn('Backend artifact identity unavailable.', { errorName: error instanceof Error ? error.name : 'UnknownError' });
+  }
   const prisma = getPrisma();
 
   try {
